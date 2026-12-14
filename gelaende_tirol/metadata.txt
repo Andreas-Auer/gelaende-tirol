@@ -1,0 +1,34 @@
+[general]
+name=Geländemodell Tirol
+qgisMinimumVersion=3.34
+qgisMaximumVersion=4.99
+description=Export Tyrol (Austria) laser scanning terrain data as 3D model, 3D print, contour plan or layered laser-cut model.
+about=Exports airborne laser scanning elevation data of the Austrian state of Tyrol (digital terrain model DTM and digital surface model DSM, up to 0.5 m resolution) for a freely rotated rectangular extent. Four outputs: 3D terrain model for CAD (OBJ, STL, XYZ, optionally with texture: orthophoto, hillshade, slope or the current QGIS map view), 3D print (closed solid with base, STL or OBJ), contour plan (DXF 3D, SVG, PDF) and layered model for laser cutting (SVG, PDF, DXF). Extents are drawn on the map and saved in the QGIS project.
+ Restrictions: works only for the area of the state of Tyrol and requires internet access to the public services of the Land Tirol (tiris) and basemap.at. The user interface is in German.
+ Data sources: "Datenquelle: Land Tirol - data.tirol.gv.at" (CC BY 4.0) for elevation data and orthophoto, "Datenquelle: basemap.at" (CC BY 4.0) for background maps.
+version=1.0
+author=Andreas Auer
+email=andreas.j.auer@outlook.com
+homepage=https://github.com/Andreas-Auer/gelaende-tirol
+repository=https://github.com/Andreas-Auer/gelaende-tirol
+tracker=https://github.com/Andreas-Auer/gelaende-tirol/issues
+license=GPL-2.0-or-later
+category=Raster
+icon=icon.png
+experimental=False
+deprecated=False
+hasProcessingProvider=no
+tags=tyrol,tirol,austria,dem,dtm,dsm,lidar,terrain,3d,3d print,stl,obj,contour,laser cutting,dxf,svg,pdf,wcs
+changelog=1.0: Erste öffentliche Version. Korrekturen aus dem Klassentest: Linienglättung beim Schichtenmodell bricht nicht mehr ab (Schichthöhen werden nach der Glättung bestimmt), Rand und Ecken des Ausschnitts bleiben beim Glätten exakt, DXF mit Layerfarben und allen Objekten „By Layer“ (keine eigene Objektfarbe mehr), verständliche Fehlermeldungen mit Details zum Kopieren, Material- und Texturdatei beim OBJ ohne Leerzeichen und Umlaute (Rhino fand das Bild sonst nicht), Hinweis zur Glättung beim DOM
+    0.94: Formatbezeichnungen wieder „OBJ – Mesh mit Textur“ und „STL – Mesh, kompakt“, Box EINSTELLUNGEN genau so hoch wie der längste Inhalt bei der aktuellen Breite (Abstand unten wie oben), Falltext ohne Leerzeile, Ordner gelaende_tirol, Metadaten auf Englisch mit Einschränkungen und Datenquellen, Quellenangaben nach den Nutzungsbedingungen von Land Tirol und basemap.at, Prüfung mit flake8 und bandit
+    0.93: Name „Geländemodell Tirol“ und neues Symbol (SVG), jedes Rechteck auf der Karte gehört zu einem Ausschnitt (Löschen und Projektwechsel räumen die Karte), neue Ausschnitte heißen „Ausschnitt N“, Einheit im Zahlenfeld bleibt beim Tippen an der richtigen Stelle, Einheit und Koordinaten im Modellbau als Standard statt fest (fest nur bei SVG und PDF) mit Hinweis bei Landeskoordinaten, Maßstab je Fall gemerkt, festes Layout ohne Springen beim Umschalten, Fußzeile mit Copyright links und Version rechts
+    0.92: Knopf „Ausschnitt auf der Karte erstellen oder bearbeiten“, Enter und Esc wirken bei aktivem Werkzeug unabhängig vom Fokus, Ausschnitte speichern sich automatisch (Spalte „Zuletzt gespeichert“, ohne Speichern-Knopf und Rückfrage), + legt eine Kopie des markierten Ausschnitts an und setzt Landeskoordinaten, Liste genau drei Zeilen hoch, Überhöhung entfernt, Auflösung ohne Hinweis daneben, Schichthöhe beim Schichtenmodell, sechs Texturen für OBJ (Keine, Orthofoto, Schummerung, Orthofoto mit Schummerung, Hangneigung mit Legende, Kartenansicht aus QGIS), gleiche Reihenfolge im Export für alle Fälle, feste Einheit und Koordinaten als Text
+    0.91: Lupe lädt und markiert den Ausschnitt, Enter übernimmt und speichert, Esc bricht ab, Boxtitel fett in normaler Größe, Trennlinien statt Zwischentitel, kürzere Hinweise, schmale Felder mit Hinweis daneben (Maßstab, Auflösung, Materialstärke), Beschriftung als Auswahlliste mit „Keine“, Datumsspalte linksbündig, Mausrad ändert Felder nur nach Anklicken, kein Abschneiden in der Modellinformation
+    0.9.0: Einheitliche Gestaltung und Begriffe (Boxen ANSICHT, AUSSCHNITTE, EINSTELLUNGEN, MODELLINFORMATION; Schummerung, Höhenmodell, Materialstärke, Koordinaten), Tooltips für alle Elemente, Exportieren fest unten, Ausschnitte mit Speichern-Knopf und Rückfrage, Maßstabslisten für CAD und Modellbau, Linienglättung in vier Stufen, PDF-Plan mit Ebenen, DXF-Schichtenmodell mit Layern Grundplatte, Schichten, Gravur, einheitliche Dateinamen und Meldungen, Impressum
+    0.8.0: Gespeicherte Ausschnitte im QGIS-Projekt (Liste mit +, −, Lupe, Umbenennen, Einstellungen still mitgespeichert), Schichtenmodell exportiert alle Schichten auch mit neuem GDAL, Orthofoto in Kacheln und Export ohne Textur bei Fehler, Auswahllisten für Schichtstärke und Höhenlinienabstand mit Benutzerdefiniert, Komma und Punkt in allen Zahlenfeldern, Einheiten grau, Maßstab zuerst, DXF-Plan mit einem Layer für alle Höhenlinien, einheitliche Farben und Layer in DXF/SVG/PDF, SVG/PDF ohne 1:1, Glättung, neue Modellgröße- und Dateigrößenanzeige
+    0.7.0: Gerahmte Boxen Ansicht, Einstellungen und Modellinformation mit Titel innen, Modellinformation mit Warnungen oben, Kurzfassung der Einstellungen und kompakten Zeilen, Dateigröße ab 1 GB in GB, Hinweise über die ganze Breite, Beschriftungskarte weich vergrößert
+    0.6.0: Bereiche Ansicht, Reiter und Vorschau, Knopf Oberfläche zeigt je nach Modell Gelände- oder Oberflächenschummerung, Beschriftungskarte mit fester Kachelauflösung (größere Schrift auf Retina-Bildschirmen), aktive Schalter in der Systemakzentfarbe, Segmentschalter, Reiter 3. Export mit Verwenden für / Exportieren als, Reiter 1 mit Maßen oben
+    0.5.0: Output nach Verwendung (CAD/Modellbau) und Ergebnis (3D-Modell/Höhenlinien), Höhenlinienplan mit offenen Linien und Schichtenmodell mit Grundplatte als DXF, SVG (Ebenen) oder PDF, Linien auf runden Höhen ab 0 m, Beschriftung optional, neues Layout mit Überschrift, fester Beschriftungsspalte und einheitlichen Feldhöhen, Maßstab mit eigenem Wert per Dialog, Maßstab je Verwendung getrennt
+    0.4.0: Orthofoto-Hintergrund und -Textur (OBJ), Höhenlinien als Schichtenmodell (DXF), XYZ-Export, Maßstab inkl. 1:1 mit Einheit m/cm/mm, Lage Originallage/Ursprung 0/0/0, Bügel mit Schloss, Tooltips, Auflösungshinweis, Einstellungen merken, Werkzeug beendet sich bei Eingaben
+    0.3.0: Reiter 1. Ausschnitt / 2. Gelände / 3. Output, Kartenwerkzeug zum Aufziehen und Verschieben, Meridianstreifen automatisch, Maßstab und Lage getrennt, Maßstabsliste, Modellgröße X/Y/Z, Standard 1000 x 1000 m und 1:10.000
+    0.2.0: neuer Name, OBJ/STL, DGM/DOM, Seitenverhältnis-Sperre, Reiter Output, Fläche oder Volumenkörper, Kartenknöpfe, Abmessungen mit Höhenvorschau
