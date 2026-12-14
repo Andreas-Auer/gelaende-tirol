@@ -1,4 +1,4 @@
-# Geländemodell Tirol (Version 1.0)
+# Geländemodell Tirol (Version 1.0.1)
 
 QGIS plugin that exports airborne laser scanning elevation data of the Austrian state of Tyrol for a freely rotated extent: as 3D terrain model for CAD, for 3D printing, as contour plan or as layered model for laser cutting.
 
