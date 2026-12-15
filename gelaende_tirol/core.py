@@ -8,7 +8,10 @@ EPSG:31255 für M31), Einheit Meter.
 Drehwinkel: Grad, gegen den Uhrzeigersinn, 0° = Länge in Ost-West-Richtung
 (entlang der GK-X-Achse).
 """
+import io
 import math
+import zipfile
+
 import numpy as np
 
 WCS_URL = ("https://gis.tirol.gv.at/arcgis/services/Service_Public/"
@@ -110,9 +113,9 @@ def grid_counts(length, width, res):
     return nu, nv
 
 
-def estimate(length, width, res, solid, long_coords=False):
-    """Schätzt Punkte, Dreiecke und Dateigrößen (STL exakt, OBJ ungefähr).
-    long_coords: OBJ-Koordinaten mit vielen Stellen (GK in Metern)."""
+def estimate(length, width, res, solid):
+    """Punkte und Dreiecke des Meshes, STL-Größe exakt. Die übrigen
+    Dateigrößen schätzt file_bytes."""
     nu, nv = grid_counts(length, width, res)
     tris = 2 * (nu - 1) * (nv - 1)
     loop = 2 * (nu - 1) + 2 * (nv - 1)
@@ -120,15 +123,77 @@ def estimate(length, width, res, solid, long_coords=False):
     if solid:
         tris += 2 * loop + loop
         verts += loop + 1
-    vline = 40 if long_coords else 30
-    flen = len(str(verts)) + 1
     return {
+        "nu": nu, "nv": nv,
         "nodes": nu * nv,
         "vertices": verts,
         "triangles": tris,
         "stl_bytes": 84 + 50 * tris,
-        "obj_bytes": verts * vline + tris * (3 * flen + 3),
     }
+
+
+# Packrate des 3MF (Deflate) für Geländedaten, gemessen an Testmodellen
+ZIP_RATIO_3MF = 0.155
+
+
+def _num_len(lo, hi, dec):
+    """Mittlere Zeichenzahl einer Zahl zwischen lo und hi mit dec Stellen."""
+    vals = np.linspace(lo, hi, 64)
+    return float(np.mean([len("%.*f" % (dec, v)) for v in vals]))
+
+
+def _avg_digits(n):
+    """Mittlere Stellenzahl der ganzen Zahlen 1 … n."""
+    n = int(max(1, n))
+    total, lo, d = 0, 1, 1
+    while lo <= n:
+        hi = min(n, lo * 10 - 1)
+        total += (hi - lo + 1) * d
+        lo, d = lo * 10, d + 1
+    return total / n
+
+
+def file_bytes(fmt, length, width, res, solid, scale_n, unit, placement,
+               zrange=None, base=0.0, center=(0.0, 0.0), texture=False):
+    """Geschätzte Dateigröße in Byte, aus Punktzahl und der tatsächlichen
+    Stellenzahl der Koordinaten und Indizes. STL ist exakt, OBJ und XYZ
+    auf wenige Prozent, 3MF (gepackt) ungefähr.
+    zrange: (zmin, zmax) der Höhen in m, base: Sockel in echten Metern."""
+    est = estimate(length, width, res, solid)
+    if fmt == "stl":
+        return est["stl_bytes"]
+    f = unit_factor(scale_n, unit)
+    dec = decimals_for(scale_n, unit)
+    zmin, zmax = zrange if zrange else (1000.0, 1300.0)
+    if placement == PLACE_GK:
+        cx, cy = center
+        lx = _num_len((cx - length / 2) * f, (cx + length / 2) * f, dec)
+        ly = _num_len((cy - width / 2) * f, (cy + width / 2) * f, dec)
+        lz = _num_len((zmin - (base if solid else 0)) * f, zmax * f, dec)
+    else:
+        lx = _num_len(0, length * f, dec)
+        ly = _num_len(0, width * f, dec)
+        lz = _num_len(0, (zmax - zmin + (base if solid else 0)) * f, dec)
+    nodes, verts, tris = est["nodes"], est["vertices"], est["triangles"]
+    top = 2 * (est["nu"] - 1) * (est["nv"] - 1)
+    side = tris - top
+    d_top = _avg_digits(nodes)
+    d_side = len(str(verts))
+    if fmt == "xyz":
+        return nodes * (lx + ly + lz + 3)
+    if fmt == "obj":
+        size = 700 + verts * (lx + ly + lz + 5)
+        if texture:
+            size += nodes * 21 + top * (8 + 6 * d_top)
+        else:
+            size += top * (5 + 3 * d_top)
+        return size + side * (5 + 3 * d_side)
+    if fmt == "3mf":
+        xml = (800 + verts * (lx + ly + lz + 25) +
+               top * (30 + 3 * _avg_digits(nodes - 1)) +
+               side * (30 + 3 * d_side))
+        return xml * ZIP_RATIO_3MF
+    return 0
 
 
 def unit_factor(scale_n, unit):
@@ -348,6 +413,78 @@ def write_obj(path, verts, faces, decimals=3, header=None, progress=None,
             for s in range(0, len(rest), block):
                 np.savetxt(f, rest[s:s + block], fmt="f %d %d %d")
                 tick(min(block, len(rest) - s))
+
+
+def escape(text):
+    """Text für XML-Inhalte und Attribute."""
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+UNITS_3MF = {"m": "meter", "cm": "centimeter", "mm": "millimeter"}
+NS_3MF = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
+
+
+def write_3mf(path, verts, faces, unit="mm", decimals=3, header=None,
+              name="Gelaende", progress=None, block=500_000):
+    """Schreibt ein 3MF (ZIP mit XML-Modell) blockweise. Die Einheit steht
+    in der Datei, der Slicer muss sie nicht raten."""
+    nv, nf = len(verts), len(faces)
+    total = max(nv + nf, 1)
+    done = [0]
+
+    def tick(n):
+        done[0] += n
+        if progress:
+            progress(done[0] / total)
+
+    lines = list(header or [])
+    meta = [("Title", lines[0] if lines else name),
+            ("Application", "Geländemodell Tirol"),
+            ("Copyright", "Datenquelle: Land Tirol - data.tirol.gv.at "
+                          "(CC BY 4.0)"),
+            ("Description", " | ".join(lines[1:]))]
+    types = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+             'content-types">'
+             '<Default Extension="rels" ContentType="application/'
+             'vnd.openxmlformats-package.relationships+xml"/>'
+             '<Default Extension="model" ContentType="application/'
+             'vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/'
+            '2006/relationships"><Relationship Target="/3D/3dmodel.model" '
+            'Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/'
+            '2013/01/3dmodel"/></Relationships>')
+    fmt_v = '<vertex x="%%.%df" y="%%.%df" z="%%.%df"/>' % (
+        decimals, decimals, decimals)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED,
+                         compresslevel=6) as zf:
+        zf.writestr("[Content_Types].xml", types)
+        zf.writestr("_rels/.rels", rels)
+        with zf.open("3D/3dmodel.model", "w", force_zip64=True) as raw:
+            w = io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
+            w.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            w.write('<model unit="%s" xml:lang="de-AT" xmlns="%s">\n'
+                    % (UNITS_3MF[unit], NS_3MF))
+            for key, val in meta:
+                if val:
+                    w.write('<metadata name="%s">%s</metadata>\n'
+                            % (key, escape(val)))
+            w.write('<resources>\n<object id="1" type="model" name="%s">\n'
+                    '<mesh>\n<vertices>\n' % escape(name))
+            for s in range(0, nv, block):
+                np.savetxt(w, verts[s:s + block], fmt=fmt_v)
+                tick(min(block, nv - s))
+            w.write('</vertices>\n<triangles>\n')
+            for s in range(0, nf, block):
+                np.savetxt(w, faces[s:s + block],
+                           fmt='<triangle v1="%d" v2="%d" v3="%d"/>')
+                tick(min(block, nf - s))
+            w.write('</triangles>\n</mesh>\n</object>\n</resources>\n'
+                    '<build>\n<item objectid="1"/>\n</build>\n</model>\n')
+            w.flush()
+            w.detach()
 
 
 def write_mtl(path, texture_name):

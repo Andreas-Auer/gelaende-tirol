@@ -73,6 +73,9 @@ class ExportTask(QgsTask):
             "Datenquelle: Land Tirol - data.tirol.gv.at (CC BY 4.0)",
             "Modell: %s, Auflösung %g m" % (p["model"].upper(), p["res"]),
         ] + ([
+            "Höhen %s-fach überhöht, nicht maßstäblich"
+            % ("%g" % round(p["exaggeration"], 1)).replace(".", ","),
+        ] if abs(p.get("exaggeration", 1.0) - 1.0) > 1e-9 else []) + ([
             "Textur Kartenansicht aus QGIS, Layer: %s"
             % ", ".join(p.get("map_layers") or []),
         ] if p.get("texture") == "map" else []) + ([
@@ -186,6 +189,11 @@ class ExportTask(QgsTask):
                            n_top_faces=ntop, mtl=mtl)
             if not self.files:
                 self.files = [p["path"]]
+        elif p["format"] == "3mf":
+            core.write_3mf(p["path"], verts, faces, unit=p["unit"],
+                           decimals=dec, header=self._header(),
+                           progress=prog)
+            self.files = [p["path"]]
         else:
             core.write_stl(p["path"], verts, faces, progress=prog)
             self.files = [p["path"]]

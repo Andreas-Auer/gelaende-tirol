@@ -3,10 +3,10 @@ name=Geländemodell Tirol
 qgisMinimumVersion=3.34
 qgisMaximumVersion=4.99
 description=Export Tyrol (Austria) laser scanning terrain data as 3D model, 3D print, contour plan or layered laser-cut model.
-about=Exports airborne laser scanning elevation data of the Austrian state of Tyrol (digital terrain model DTM and digital surface model DSM, up to 0.5 m resolution) for a freely rotated rectangular extent. Four outputs: 3D terrain model for CAD (OBJ, STL, XYZ, optionally with texture: orthophoto, hillshade, slope or the current QGIS map view), 3D print (closed solid with base, STL or OBJ), contour plan (DXF 3D, SVG, PDF) and layered model for laser cutting (SVG, PDF, DXF). Extents are drawn on the map and saved in the QGIS project.
+about=Exports airborne laser scanning elevation data of the Austrian state of Tyrol (digital terrain model DTM and digital surface model DSM, up to 0.5 m resolution) for a freely rotated rectangular extent. Four outputs: 3D terrain model for CAD (OBJ, STL, XYZ, optionally with texture: orthophoto, hillshade, slope or the current QGIS map view), 3D print (closed solid with base, 3MF, STL or OBJ), contour plan (DXF 3D, SVG, PDF) and layered model for laser cutting (SVG, PDF, DXF). Extents are drawn on the map, all shown at once, and saved in the QGIS project.
  Restrictions: works only for the area of the state of Tyrol and requires internet access to the public services of the Land Tirol (tiris) and basemap.at. The user interface is in German.
  Data sources: "Datenquelle: Land Tirol - data.tirol.gv.at" (CC BY 4.0) for elevation data and orthophoto, "Datenquelle: basemap.at" (CC BY 4.0) for background maps.
-version=1.0.1
+version=1.1
 author=Andreas Auer
 email=andreas.j.auer@outlook.com
 homepage=https://github.com/Andreas-Auer/gelaende-tirol
@@ -18,6 +18,6 @@ icon=icon.png
 experimental=False
 deprecated=False
 hasProcessingProvider=no
-tags=tyrol,tirol,austria,dem,dtm,dsm,lidar,terrain,3d,3d print,stl,obj,contour,laser cutting,dxf,svg,pdf,wcs
-changelog=1.0.1: Shorter changelog, no functional changes.
+tags=tyrol,tirol,austria,dem,dtm,dsm,lidar,terrain,3d,3d print,3mf,stl,obj,contour,laser cutting,dxf,svg,pdf,wcs
+changelog=1.1: All extents shown on the map, extent list with visibility, zoom and duplicate, active extent in bold and activated by double-click, reorder by drag and drop, new extent appears in the list immediately, 3MF export for 3D print, vertical exaggeration, more accurate file size estimate, start with orthophoto zoomed to Tyrol.
     1.0: First public release.

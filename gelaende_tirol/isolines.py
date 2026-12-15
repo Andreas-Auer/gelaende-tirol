@@ -2,7 +2,7 @@
 """Höhenlinien und Schichtenmodell.
 
 - offene Höhenlinien (Höhenlinienplan) oder geschlossene Schichten mit
-  Grundplatte (Schichtenmodell zum Lasern)
+  Grundplatte (Schichtenmodell zum Laserschneiden)
 - Höhen auf runden Werten ab 0 m (Vielfache des Abstands)
 - optionale Beschriftung entlang der Linien
 - Ausgabe als DXF (Layer je Höhe), SVG (Ebene je Höhe) oder PDF
@@ -68,7 +68,7 @@ def blur(H, sigma):
 
 
 def _drop_small(geom, min_area):
-    """Entfernt Flächen und Löcher unter min_area (Kleinstteile beim Lasern)."""
+    """Entfernt Flächen und Löcher unter min_area (Kleinstteile beim Laserschneiden)."""
     if geom is None or min_area <= 0:
         return geom
     out = ogr.Geometry(ogr.wkbMultiPolygon)

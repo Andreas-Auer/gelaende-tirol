@@ -2,7 +2,7 @@
 
 QGIS plugin that exports airborne laser scanning elevation data of the Austrian state of Tyrol (Land Tirol) for a freely rotated extent: as 3D terrain model for CAD, for 3D printing, as contour plan or as layered model for laser cutting.
 
-QGIS-Plugin, das Laserscan-Höhendaten des Landes Tirol für einen frei gedrehten Ausschnitt exportiert: als 3D-Geländemodell für CAD, für den 3D-Druck, als Höhenlinienplan oder als Schichtenmodell zum Lasern.
+QGIS-Plugin, das Laserscan-Höhendaten des Landes Tirol für einen frei gedrehten Ausschnitt exportiert: als 3D-Geländemodell für CAD, für den 3D-Druck, als Höhenlinienplan oder als Schichtenmodell zum Laserschneiden.
 
 ![Panel](gelaende_tirol/docs/panel_export.png)
 
@@ -17,11 +17,12 @@ Manual installation: download the ZIP from [Releases](https://github.com/Andreas
 | | 3D model | Contours |
 |---|---|---|
 | CAD | 3D terrain model: surface or closed solid, OBJ, STL, XYZ | contour plan: open lines, DXF (3D), SVG, PDF |
-| Model making | 3D print: closed solid with base, STL, OBJ | layered model for laser cutting: base plate and layers, SVG, PDF, DXF |
+| Model making | 3D print: closed solid with base, 3MF, STL, OBJ | layered model for laser cutting: base plate and layers, SVG, PDF, DXF |
 
 - Digital terrain model (DTM) and digital surface model (DSM), up to 0.5 m resolution
+- Vertical exaggeration (factor 1.0 to 3.0) for flat terrain or small scales
 - Textures for OBJ: orthophoto, hillshade, orthophoto with hillshade, slope (with legend), current QGIS map view
-- Extents drawn on the map with a rotating rectangle tool and saved in the QGIS project
+- Extents drawn on the map with a rotating rectangle tool, all shown at once and saved in the QGIS project
 - DXF layers with layer colours, all objects „By Layer“
 
 ## Restrictions

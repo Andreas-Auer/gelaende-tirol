@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """Eigene Bedienelemente: Bügel mit Schloss und Auswahlfeld mit Vorschlägen."""
+import os
 import re
 
 from qgis.PyQt.QtCore import (QEvent, QLocale, QObject, QPoint, QPointF,
                               QRect, QRectF, QSize, Qt, QTimer, pyqtSignal)
-from qgis.PyQt.QtGui import (QColor, QPainter, QPainterPath, QPalette, QPen)
+from qgis.PyQt.QtGui import (QColor, QIcon, QPainter, QPainterPath, QPalette,
+                             QPen, QPixmap)
+from qgis.PyQt.QtSvg import QSvgRenderer
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QAbstractSpinBox,
                                  QApplication, QComboBox, QDoubleSpinBox,
                                  QInputDialog, QLineEdit,
@@ -278,11 +281,20 @@ class TipDelay(QObject):
     """Zeigt Tooltips der Plugin-Elemente erst nach TIP_DELAY ms Verweilen.
     Wird auf die einzelnen Widgets gesetzt (nicht anwendungsweit)."""
 
-    TIP_DELAY = 2000
-    QT_WAKEUP = 700         # Qt meldet den Tooltip-Wunsch nach etwa 0,7 s
+    TIP_DELAY = 1000
+    QT_WAKEUP = 700         # Ersatzwert, falls der Stil keinen Wert liefert
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Qt meldet den Tooltip-Wunsch erst nach seiner eigenen Weckzeit.
+        # Sie hängt vom Stil des Systems ab, daher von dort lesen.
+        try:
+            wake = QApplication.style().styleHint(
+                QStyle.StyleHint.SH_ToolTip_WakeUpDelay)
+            if wake > 0:
+                self.QT_WAKEUP = wake
+        except (AttributeError, RuntimeError):
+            pass
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._show)
@@ -363,3 +375,47 @@ class WheelGuard(QObject):
             QApplication.sendEvent(self._bar, ev)
             return True
         return False
+
+
+# ----------------------------------------------------------------------
+# Symbole der Ausschnittliste (SVG-Vorlagen im Ordner icons)
+# ----------------------------------------------------------------------
+ICON_DIR = os.path.join(os.path.dirname(__file__), "icons")
+GREY = QColor(176, 176, 176)        # nicht aktiv bzw. ausgeblendet
+DARK = QColor(94, 94, 94)           # Lupe
+
+
+def accent_color(widget=None):
+    """Akzentfarbe des Systems (wie die Schalter). Ist sie sehr hell, wird
+    sie für Linien auf weißem Grund etwas abgedunkelt."""
+    pal = widget.palette() if widget is not None else QApplication.palette()
+    c = QColor(pal.color(QPalette.ColorRole.Highlight))
+    lum = (0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF())
+    if lum > 0.55:
+        c = c.darker(150)
+    return c
+
+
+def svg_icon(name, c1, c2=None, size=16, selected=None):
+    """Symbol aus einer SVG-Vorlage mit eingesetzten Farben, scharf auch auf
+    hochauflösenden Bildschirmen. selected: Farbe in markierten Zeilen
+    (sonst verschwände ein blaues Symbol auf der blauen Markierung)."""
+    with open(os.path.join(ICON_DIR, name + ".svg"), encoding="utf-8") as fh:
+        svg = fh.read()
+    icon = QIcon()
+    modes = [(QIcon.Mode.Normal, c1, c2 or c1)]
+    if selected is not None:
+        modes.append((QIcon.Mode.Selected, selected, selected))
+    for mode, a, b in modes:
+        rend = QSvgRenderer(svg.replace("{c1}", QColor(a).name()).replace(
+            "{c2}", QColor(b).name()).encode("utf-8"))
+        for scale in (1, 2, 3):
+            pm = QPixmap(size * scale, size * scale)
+            pm.fill(Qt.GlobalColor.transparent)
+            pt = QPainter(pm)
+            pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+            rend.render(pt)
+            pt.end()
+            pm.setDevicePixelRatio(scale)
+            icon.addPixmap(pm, mode)
+    return icon

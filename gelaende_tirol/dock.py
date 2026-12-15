@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Bedienfeld: Überschrift, Kartenknöpfe, Reiter 1. Ausschnitt / 2. Gelände /
 3. Output, Exportieren."""
+import copy
 import json
 import os
 import re
@@ -16,8 +17,8 @@ from qgis.core import (Qgis, QgsApplication, QgsBilinearRasterResampler,
                        QgsMapRendererParallelJob, QgsMapSettings, QgsPointXY,
                        QgsMessageLog, QgsProject, QgsRasterLayer,
                        QgsRectangle, QgsSettings)
-from qgis.gui import QgsRubberBand, QgsVertexMarker
-from qgis.PyQt.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
+from qgis.PyQt.QtCore import (QEvent, QObject, QRect, QSize, Qt, QTimer,
+                              pyqtSignal)
 from qgis.PyQt.QtGui import QColor, QFont, QFontMetrics, QPalette
 from qgis.PyQt.QtWidgets import (QAbstractSpinBox, QApplication,
                                  QButtonGroup, QComboBox, QLineEdit,
@@ -25,18 +26,20 @@ from qgis.PyQt.QtWidgets import (QAbstractSpinBox, QApplication,
                                  QDockWidget, QFileDialog,
                                  QFrame, QGridLayout, QHBoxLayout,
                                  QHeaderView, QInputDialog, QLabel,
-                                 QMessageBox, QToolButton, QTreeWidget,
-                                 QTreeWidgetItem,
+                                 QMenu, QMessageBox, QTabBar, QToolButton,
+                                 QTreeWidget, QTreeWidgetItem,
                                  QPushButton, QRadioButton, QScrollArea,
-                                 QSizePolicy, QTabWidget, QVBoxLayout,
+                                 QSizePolicy, QStyledItemDelegate,
+                                 QTabWidget, QVBoxLayout,
                                  QWidget)
 
 from . import boundary, core, isolines, textures
+from .mapitems import CutItem
 from .maptool import AreaTool
 from .task import (RESULT_3D, RESULT_LINES, USE_CAD, USE_MODEL, ExportTask,
                    PreviewTask)
-from .widgets import (LinkBracket, TipDelay, UnitSpin, ValueBox, WheelGuard,
-                      fmt_list)
+from .widgets import (DARK, GREY, LinkBracket, TipDelay, UnitSpin, ValueBox,
+                      WheelGuard, accent_color, fmt_list, svg_icon)
 
 TITLE = "Geländemodell Tirol"
 ISSUES_URL = "https://github.com/Andreas-Auer/gelaende-tirol/issues"
@@ -93,10 +96,15 @@ DEFAULT_PLACE = {"cad3d": core.PLACE_GK, "plan": core.PLACE_GK,
                  "print": core.PLACE_CORNER, "layers": core.PLACE_CORNER}
 PLAN_SCALE_2D = 500      # Ersatz für 1 : 1 bei SVG/PDF
 
+# Spalten der Ausschnittliste
+COL_EYE, COL_NAME, COL_ZOOM = 0, 1, 2
+ICON_COL_W = 28
+
 FORMATS = {
     "cad3d": [("obj", "OBJ – Mesh mit Textur"), ("stl", "STL – Mesh, kompakt"),
               ("xyz", "XYZ – Punktwolke")],
-    "print": [("stl", "STL – Mesh, kompakt"), ("obj", "OBJ – Mesh mit Textur")],
+    "print": [("3mf", "3MF – Mesh mit Einheit"), ("stl", "STL – Mesh, kompakt"),
+              ("obj", "OBJ – Mesh mit Textur")],
     "plan": [("dxf", "DXF – Linien mit Höhen (3D)"),
              ("svg", "SVG – 2D-Zeichnung"), ("pdf", "PDF – 2D-Plan")],
     "layers": [("svg", "SVG – 2D-Zeichnung, Ebene je Schicht"),
@@ -109,10 +117,10 @@ CASE_NAME = {"cad3d": "3D-Geländemodell", "print": "3D-Druck",
 CASE_TEXT = {
     "cad3d": "3D-Geländemodell: Fläche oder Volumenkörper zum Weiterarbeiten "
              "im CAD",
-    "print": "3D-Druck: geschlossener Körper mit Sockel für den 3D-Druck",
+    "print": "3D-Druck: geschlossener Körper mit Sockel zum 3D-Drucken",
     "plan": "Höhenlinienplan: offene Höhenlinien zum Weiterarbeiten im CAD",
     "layers": "Schichtenmodell: geschlossene Schichten mit Grundplatte zum "
-              "Lasern",
+              "Laserschneiden",
 }
 FILE_CASE = {"cad3d": "3D-Gelaendemodell", "print": "3D-Druck",
              "plan": "Hoehenlinienplan", "layers": "Schichtenmodell"}
@@ -141,22 +149,32 @@ TIPS = {
     "cuts": ("Ausschnitte", [
         "Gespeicherte Ausschnitte dieses QGIS-Projekts mit ihren "
         "Einstellungen.",
-        "<b>Klick:</b> Ausschnitt laden",
-        "<b>Doppelklick auf den Namen:</b> umbenennen",
-        "<b>Lupe:</b> Ausschnitt laden und auf ihn zoomen",
-        "Änderungen am markierten Ausschnitt werden automatisch "
-        "gespeichert.",
+        "<b>Doppelklick:</b> Ausschnitt aktivieren, seine Einstellungen "
+        "stehen unten. Der aktive Ausschnitt ist fett geschrieben.",
+        "<b>Auge:</b> auf der Karte ein- oder ausblenden",
+        "<b>Lupe:</b> auf den Ausschnitt zoomen",
+        "<b>Ziehen:</b> Reihenfolge ändern",
+        "<b>Langsamer zweiter Klick auf den Namen:</b> umbenennen",
+        "<b>Rechtsklick:</b> umbenennen oder duplizieren",
+        "Änderungen am aktiven Ausschnitt werden automatisch gespeichert.",
         "Die Liste wird mit dem QGIS-Projekt gespeichert."]),
-    "cut_zoom": ("Laden und zoomen", ["Lädt diesen Ausschnitt mit seinen "
-                                      "Einstellungen und zoomt die Karte "
-                                      "darauf."]),
+    "cut_eye": ("Sichtbarkeit", [
+        "Blendet den Ausschnitt auf der Karte ein oder aus.",
+        "Wird mit dem QGIS-Projekt gespeichert."]),
+    "cut_zoom": ("Zoomen", [
+        "Zoomt die Karte auf diesen Ausschnitt. Ein ausgeblendeter "
+        "Ausschnitt wird dabei eingeblendet."]),
     "cut_add": ("Neuer Ausschnitt", [
-        "Legt einen neuen Ausschnitt mit Lage und Einstellungen des "
-        "aktuellen Stands an und aktiviert das Kartenwerkzeug.",
-        "Der neue Ausschnitt heißt „Ausschnitt N“ mit der nächsten freien "
-        "Nummer. Die Koordinaten stehen auf dem Standard: CAD "
-        "Landeskoordinaten, Modellbau lokal.",
-        "Der Name lässt sich direkt in der Liste ändern."]),
+        "Legt sofort einen neuen Eintrag an und schaltet das Kartenwerkzeug "
+        "ein. Solange noch kein Rechteck gesetzt ist, steht der Eintrag "
+        "kursiv.",
+        "Er übernimmt die Einstellungen der Reiter 2 und 3. Die Koordinaten "
+        "stehen auf dem Standard: CAD Landeskoordinaten, Modellbau lokal.",
+        "Er heißt „Ausschnitt N“ mit der nächsten freien Nummer. Der Name "
+        "lässt sich gleich ändern.",
+        "Endet das Werkzeug, ohne dass ein Rechteck gesetzt wurde (Esc, "
+        "Enter, anderes Werkzeug, andere Eingabe), verschwindet der Eintrag "
+        "wieder."]),
     "cut_del": ("Ausschnitt löschen", [
         "Entfernt den markierten Ausschnitt nach einer Rückfrage aus der "
         "Liste und von der Karte.",
@@ -170,7 +188,7 @@ TIPS = {
         "<b>Enter:</b> übernehmen und beenden",
         "<b>Esc:</b> abbrechen. Lage und Größe springen auf den Stand vor "
         "dem Einschalten zurück.",
-        "Ist kein Ausschnitt markiert, legt das erste Rechteck automatisch "
+        "Ist kein Ausschnitt aktiv, legt das erste Rechteck automatisch "
         "einen neuen Eintrag in der Liste an.",
         "Das Werkzeug beendet sich auch bei jeder anderen Eingabe."]),
     "length": ("Länge x", [
@@ -197,6 +215,12 @@ TIPS = {
         "Faustregel: etwa 0,5 mm am Modell genügen, z. B. 0,5 m bei "
         "1 : 1.000. Ist die Auflösung für den Maßstab zu grob, warnt die "
         "Modellinformation."]),
+    "exag": ("Überhöhung", [
+        "Skaliert das Gelände in der Höhe um einen Faktor, zum Beispiel 1,0 "
+        "echte Höhe, 1,5 eineinhalbmal so hoch.",
+        "Hilfreich bei flachem Gelände oder kleinem Maßstab, wo das Relief "
+        "sonst kaum zur Geltung kommt. Das Gelände ist dann in der Höhe "
+        "nicht mehr maßstäblich."]),
     "zone": ("Meridianstreifen", [
         "Gauß-Krüger-Streifen der Landeskoordinaten.",
         "<b>Automatisch:</b> M28 im Westen, M31 im Osten, je nach Lage des "
@@ -213,7 +237,7 @@ TIPS = {
         "Ursprung 0/0/0"]),
     "result": ("Exportieren als", [
         "<b>3D-Modell:</b> Mesh bzw. Druckkörper",
-        "<b>Höhenlinien:</b> Linienplan bzw. Schichten zum Lasern"]),
+        "<b>Höhenlinien:</b> Linienplan bzw. Schichten zum Laserschneiden"]),
     "scale": ("Maßstab", [
         "Verkleinerung des Modells gegenüber der Natur.",
         "<b>1 : 1</b> exportiert in Originalgröße (nur DXF und 3D-Formate).",
@@ -259,17 +283,21 @@ TIPS = {
         "Gravur auf der jeweiligen Platte.",
         "<b>Benutzerdefiniert …</b> erlaubt eine eigene Schrifthöhe."]),
     "format": ("Dateiformat", [
+        "<b>3MF:</b> Mesh mit Einheit in einer gepackten Datei, für "
+        "3D-Druck",
         "<b>OBJ:</b> Mesh, wahlweise mit Textur",
         "<b>STL:</b> Mesh ohne Farbe, für 3D-Druck",
         "<b>XYZ:</b> Punktwolke als Text",
         "<b>DXF:</b> Linien mit Höhen (3D), für CAD",
-        "<b>SVG/PDF:</b> 2D-Zeichnung in mm, zum Drucken und Lasern"]),
+        "<b>SVG/PDF:</b> 2D-Zeichnung in mm, zum Drucken, Laserschneiden "
+        "und Gravieren"]),
     "unit": ("Einheit", [
         "Einheit der Zahlen in der Datei.",
         "Standard: CAD in Metern (bei 1 : 1), Modellbau in Millimetern. "
         "Bei SVG und PDF fest in Millimetern.",
         "OBJ, STL, XYZ und DXF speichern keine Einheit. Das importierende "
-        "Programm muss dieselbe Einheit verwenden.",
+        "Programm muss dieselbe Einheit verwenden. 3MF speichert die "
+        "Einheit mit.",
         "Stellt sich mit dem Maßstab um: 1 : 1 in Metern, sonst in "
         "Millimetern."]),
     "placement": ("Koordinaten", [
@@ -299,7 +327,7 @@ TIPS = {
     "fmt2d": ("2D-Plan", [
         "SVG und PDF sind Zeichnungen in mm am Plan, ohne Höhen, Ursprung "
         "links unten.",
-        "Für die Weiterarbeit in Rhino DXF verwenden."]),
+        "Für die Weiterarbeit in CAD-Programmen DXF verwenden."]),
     "sum_export": ("Export", ["Was erzeugt wird: Fall, wichtigste "
                               "Einstellung und Dateiformat."]),
     "sum_terrain": ("Höhenmodell", ["Daten, Auflösung und "
@@ -385,6 +413,7 @@ def _spin(lo, hi, val, dec=2, step=1.0, suffix=""):
 
 
 ROW_LABELS = ("Verwenden für", "Exportieren als", "Meridianstreifen",
+              "Überhöhung",
               "Höhenlinienabstand", "Materialstärke", "Linienglättung",
               "Koordinaten", "Modellgröße", "Höhenmodell", "Dateiformat",
               "Sockelhöhe", "Schrifthöhe")
@@ -766,6 +795,48 @@ def _tab_layout(w):
     return v
 
 
+class CutList(QTreeWidget):
+    """Ausschnittliste: meldet eine neue Reihenfolge nach dem Ziehen."""
+    reordered = pyqtSignal()
+
+    def dropEvent(self, e):  # noqa: N802
+        super().dropEvent(e)
+        self.reordered.emit()
+
+
+class NameDelegate(QStyledItemDelegate):
+    """In der Ausschnittliste ist nur der Name editierbar, nicht die
+    Symbolspalten."""
+
+    def createEditor(self, parent, option, index):  # noqa: N802
+        if index.column() != COL_NAME:
+            return None
+        return super().createEditor(parent, option, index)
+
+
+class FullTabBar(QTabBar):
+    """Reiterleiste über die ganze Breite: alle Reiter gleich breit. Über
+    die Größenangabe der Reiter, damit es in jedem Stil (auch macOS) wirkt
+    und die Reiter ihr gewohntes Aussehen behalten."""
+
+    def tabSizeHint(self, index):  # noqa: N802
+        size = super().tabSizeHint(index)
+        owner = self.parentWidget()
+        if owner is not None and self.count():
+            share = owner.width() // self.count()
+            size.setWidth(max(size.width(), share))
+        return size
+
+    def minimumTabSizeHint(self, index):  # noqa: N802
+        return super().tabSizeHint(index)
+
+    def relayout(self):
+        """Nach einer Breitenänderung neu aufteilen (setIconSize setzt die
+        zwischengespeicherte Aufteilung der Reiter zurück)."""
+        self.setIconSize(self.iconSize())
+        self.updateGeometry()
+
+
 class ToolKeys(QObject):
     """Filter auf der ganzen Anwendung, nur solange das Kartenwerkzeug aktiv
     ist: Enter beendet, Esc verwirft und beendet. Auf dem Mac hat die Karte
@@ -839,7 +910,7 @@ class GelaendeDock(QDockWidget):
         self._text = {"m": 2.5, "mm": 2.5}
         self._interval = 5.0
         self._thick = 2.0
-        self._fmt = {"cad3d": "obj", "print": "stl", "plan": "dxf",
+        self._fmt = {"cad3d": "obj", "print": "3mf", "plan": "dxf",
                      "layers": "svg"}
         self._unit = dict(DEFAULT_UNIT)        # je Fall gemerkt
         self._place = dict(DEFAULT_PLACE)
@@ -857,16 +928,8 @@ class GelaendeDock(QDockWidget):
         self._autosave_timer.timeout.connect(self._autosave)
 
         self.tool = AreaTool(self.canvas, self)
-        self.band = QgsRubberBand(self.canvas, Qgis.GeometryType.Polygon)
-        self.band.setStrokeColor(QColor(220, 30, 30))
-        self.band.setFillColor(QColor(220, 30, 30, 40))
-        self.band.setWidth(2)
-        self.marker = QgsVertexMarker(self.canvas)
-        self.marker.setColor(QColor(220, 30, 30))
-        self.marker.setIconType(QgsVertexMarker.IconType.ICON_CROSS)
-        self.marker.setIconSize(14)
-        self.marker.setPenWidth(2)
-        self.marker.hide()
+        self.band = CutItem(self.canvas)        # aktiver Ausschnitt
+        self._others = {}                       # übrige Ausschnitte: id -> Item
 
         self.preview_timer = QTimer(self)
         self.preview_timer.setSingleShot(True)
@@ -883,6 +946,7 @@ class GelaendeDock(QDockWidget):
         self._sync_basemap_buttons()
         self._load_cuts()
         self._area_changed()
+        QTimer.singleShot(0, self._start_state)
 
     # ===================================================================
     # Aufbau
@@ -915,30 +979,40 @@ class GelaendeDock(QDockWidget):
 
         # ---- Ausschnitte
         box_cut, bc, _ = _box("Ausschnitte")
-        self.cut_list = QTreeWidget()
-        self.cut_list.setColumnCount(4)
-        self.cut_list.setHeaderLabels(["", "Name", "Zuletzt gespeichert",
-                                       ""])
+        self.cut_list = CutList()
+        self.cut_list.setColumnCount(3)
+        self.cut_list.setHeaderLabels(["", "Name", ""])
         self.cut_list.setRootIsDecorated(False)
         self.cut_list.setUniformRowHeights(True)
         self.cut_list.setAlternatingRowColors(True)
+        self.cut_list.setIconSize(QSize(16, 16))
+        # Umbenennen: langsamer zweiter Klick auf den markierten Namen
         self.cut_list.setEditTriggers(
-            QTreeWidget.EditTrigger.NoEditTriggers)
+            QTreeWidget.EditTrigger.SelectedClicked)
+        # Platz der Bildlaufleiste immer frei: die Lupe springt nicht
         self.cut_list.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         self.cut_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.cut_list.setContextMenuPolicy(
+            Qt.ContextMenuPolicy.CustomContextMenu)
+        self.cut_list.setItemDelegate(NameDelegate(self.cut_list))
+        # Reihenfolge per Ziehen, nur zwischen den Zeilen ablegen
+        self.cut_list.setDragEnabled(True)
+        self.cut_list.setAcceptDrops(True)
+        self.cut_list.setDropIndicatorShown(True)
+        self.cut_list.setDragDropMode(
+            QTreeWidget.DragDropMode.InternalMove)
+        self.cut_list.setDefaultDropAction(Qt.DropAction.MoveAction)
         hd = self.cut_list.header()
         hd.setStretchLastSection(False)
         hd.setMinimumSectionSize(8)
-        hd.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        hd.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        hd.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hd.setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        for col in (COL_EYE, COL_ZOOM):
+            hd.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
+            self.cut_list.setColumnWidth(col, ICON_COL_W)
+        hd.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
         hd.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft |
                                Qt.AlignmentFlag.AlignVCenter)
-        self.cut_list.setColumnWidth(0, 30)
-        self.cut_list.setColumnWidth(3, 12)       # Abstand zum rechten Rand
         self.cut_list.setToolTip(tip("cuts"))
         self._fit_cut_list_height()
         bc.addWidget(self.cut_list)
@@ -964,6 +1038,7 @@ class GelaendeDock(QDockWidget):
         # ---- Einstellungen
         box_set, bs, self.set_title = _box("Einstellungen")
         self.tabs = QTabWidget()
+        self.tabs.setTabBar(FullTabBar())
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self._tab_ausschnitt(), "1. Ausschnitt")
         self.tabs.addTab(self._tab_gelaende(), "2. Gelände")
@@ -1140,6 +1215,9 @@ class GelaendeDock(QDockWidget):
             self.res.addItem("%s m" % fmt_list(r), r)
         self.res.setCurrentIndex(core.RESOLUTIONS.index(5.0))
         v.addWidget(_row("Auflösung", self.res, "res"))
+        self.exag = _spin(1.0, 3.0, 1.0, 1, 0.1, "×")
+        self.exag.setToolTip(tip("exag"))
+        v.addWidget(_row("Überhöhung", self.exag, "exag"))
         self.zone_combo = _field(QComboBox())
         self.zone_combo.addItem("Automatisch", "auto")
         for key, z in core.ZONES.items():
@@ -1256,8 +1334,8 @@ class GelaendeDock(QDockWidget):
         self.texture.setCurrentIndex(self.texture.findData(textures.ORTHO))
         self.row_texture = _row("Textur", self.texture, "texture")
         v.addWidget(self.row_texture)
-        self.fmt_hint = _hint("2D-Plan ohne Höhen. Für Rhino DXF "
-                              "verwenden.")
+        self.fmt_hint = _hint("2D-Plan ohne Höhen. Für die Weiterarbeit in "
+                              "CAD-Programmen DXF verwenden.")
         self.fmt_hint.setToolTip(tip("fmt2d"))
         v.addWidget(self.fmt_hint)
 
@@ -1281,6 +1359,7 @@ class GelaendeDock(QDockWidget):
         self.model.currentIndexChanged.connect(self._model_changed)
         self.zone_combo.currentIndexChanged.connect(self._area_changed)
         self.res.currentIndexChanged.connect(self._update_info)
+        self.exag.valueChanged.connect(self._update_info)
         self.grp_use.buttonClicked.connect(self._case_changed)
         self.grp_result.buttonClicked.connect(self._case_changed)
         self.rb_solid.toggled.connect(self._update_output_widgets)
@@ -1301,11 +1380,17 @@ class GelaendeDock(QDockWidget):
         self.cut_list.itemClicked.connect(self._cut_clicked)
         self.cut_list.itemDoubleClicked.connect(self._cut_double)
         self.cut_list.itemChanged.connect(self._cut_renamed)
+        self.cut_list.currentItemChanged.connect(self._cut_selection)
+        self.cut_list.customContextMenuRequested.connect(self._cut_menu)
+        self.cut_list.reordered.connect(self._cut_reordered)
+        new_project = getattr(self.iface, "newProjectCreated", None)
+        if new_project is not None:
+            new_project.connect(self._start_state)
         QgsProject.instance().readProject.connect(self._load_cuts)
         QgsProject.instance().cleared.connect(self._load_cuts)
         # jede Eingabe beendet das Kartenwerkzeug
         for sp in (self.length, self.width, self.angle, self.base,
-                   self.text_h, self.interval, self.thick):
+                   self.text_h, self.interval, self.thick, self.exag):
             sp.valueChanged.connect(self._stop_tool)
         for cb in (self.model, self.res, self.zone_combo, self.scale_combo,
                    self.unit, self.placement, self.fmt, self.smooth,
@@ -1316,7 +1401,7 @@ class GelaendeDock(QDockWidget):
                   self.btn_lines):
             b.clicked.connect(self._stop_tool)
         self.lock.toggled.connect(self._stop_tool)
-        self.canvas.destinationCrsChanged.connect(self._update_band)
+        self.canvas.destinationCrsChanged.connect(self._redraw_all)
         self.canvas.mapToolSet.connect(self._tool_changed)
         proj = QgsProject.instance()
         proj.layersRemoved.connect(self._sync_basemap_buttons)
@@ -1332,6 +1417,7 @@ class GelaendeDock(QDockWidget):
         d = {
             "model": self.model.currentData(), "res": self.res.currentData(),
             "zone": self.zone_combo.currentData(),
+            "exag": round(self.exag.value(), 1),
             "use": self._use(), "result": self._result(),
             "solid": self.rb_solid.isChecked(),
 
@@ -1422,6 +1508,8 @@ class GelaendeDock(QDockWidget):
                       "mm": val("text_mm", self._text["mm"])}
         self.interval.setValue(val("interval", self.interval.value()))
         self.thick.setValue(val("thick", self.thick.value()))
+        # vor 1.1 gab es keine Überhöhung: fehlender Wert = 1,0
+        self._set_quiet(self.exag, min(3.0, max(1.0, val("exag", 1.0))))
         for case in self._fmt:
             self._fmt[case] = d.get("fmt_" + case, self._fmt[case])
         self._labels = flag("labels", self._labels)
@@ -1445,6 +1533,35 @@ class GelaendeDock(QDockWidget):
         s = QgsSettings()
         for k, v in self._collect_settings().items():
             s.setValue(SETTINGS + k, v)
+
+    # ===================================================================
+    # Startzustand
+    # ===================================================================
+    def _start_state(self, *_):
+        """Leeres QGIS-Projekt (Start oder „Neues Projekt“): Orthofoto
+        einschalten und auf Tirol zoomen. Projekte mit Layern bleiben
+        unverändert."""
+        if QgsProject.instance().mapLayers():
+            return
+        self._set_basemap("ortho", True)
+        self._sync_basemap_buttons()
+        QTimer.singleShot(0, self._zoom_tirol)
+
+    def _zoom_tirol(self):
+        """Auf Nord- und Osttirol (Datenbereiche M28 und M31) mit Rand."""
+        xs = [x for rings in boundary.AREAS.values() for ring in rings
+              for x, _y in ring]
+        ys = [y for rings in boundary.AREAS.values() for ring in rings
+              for _x, y in ring]
+        rect = QgsRectangle(min(xs), min(ys), max(xs), max(ys))
+        rect.scale(1.08)
+        try:
+            tr = self._tr(self._crs(BASE_EPSG), self._canvas_crs())
+            self.canvas.setExtent(tr.transformBoundingBox(rect))
+            self.canvas.refresh()
+        except Exception as e:  # noqa: BLE001
+            QgsMessageLog.logMessage("Zoom auf Tirol: %s" % e, TITLE,
+                                     Qgis.MessageLevel.Info)
 
     # ===================================================================
     # Lage und Streifen
@@ -1521,7 +1638,8 @@ class GelaendeDock(QDockWidget):
                  (case == "cad3d" and fmt != "xyz" and
                   self.rb_solid.isChecked()))
         if case == "layers":
-            interval = core.layer_interval(self.thick.value(), scale_n, 1.0)
+            interval = core.layer_interval(self.thick.value(), scale_n,
+                                           self.exag.value())
         else:
             interval = self.interval.value()
         th = self._text.get("m" if scale_n == 1 else "mm", 2.5)
@@ -1534,7 +1652,8 @@ class GelaendeDock(QDockWidget):
             "cx": c.x(), "cy": c.y(),
             "length": self.length.value(), "width": self.width.value(),
             "angle": self.angle.value(), "res": self.res.currentData(),
-            "exaggeration": 1.0, "scale_n": scale_n, "unit": unit,
+            "exaggeration": self.exag.value(), "scale_n": scale_n,
+            "unit": unit,
             "placement": place, "solid": solid, "base": self.base.value(),
             "interval": interval, "labels": self._labels,
             "smooth": self.smooth.currentData() or 0,
@@ -1683,6 +1802,9 @@ class GelaendeDock(QDockWidget):
     def _toggle_tool(self, on):
         if on:
             self._remember_before_tool()
+            c = self._cut_by_id(self._active_cut) if self._active_cut else None
+            if c is not None and not c.get("visible", True):
+                self._set_visible(c, True)
             self.canvas.setMapTool(self.tool)
         elif self.canvas.mapTool() == self.tool:
             self.canvas.unsetMapTool(self.tool)
@@ -1728,6 +1850,11 @@ class GelaendeDock(QDockWidget):
         center, length, width, angle, cut = backup
         auto = self._auto_cut
         self._auto_cut = None
+        if cut is not None and cut.get("provisional"):
+            # neuer Ausschnitt nach „+“: ohne Rechteck hat _stop_tool den
+            # Eintrag schon entfernt, mit Rechteck bleibt er bestehen
+            self._flush_autosave()
+            return
         if cut is None and auto is not None and auto == self._active_cut:
             c = self._cut_by_id(auto)
             if c is not None:
@@ -1750,6 +1877,7 @@ class GelaendeDock(QDockWidget):
         self._area_changed()
 
     def _stop_tool(self, *_):
+        self._drop_provisional()
         if self.canvas.mapTool() == self.tool:
             self.canvas.unsetMapTool(self.tool)
         if self.btn_tool.isChecked():
@@ -1761,6 +1889,8 @@ class GelaendeDock(QDockWidget):
 
     def _tool_changed(self, new_tool, *_):
         active = new_tool is self.tool
+        if not active:
+            self._drop_provisional()
         if self.btn_tool.isChecked() != active:
             self.btn_tool.blockSignals(True)
             self.btn_tool.setChecked(active)
@@ -1775,9 +1905,16 @@ class GelaendeDock(QDockWidget):
     def area_contains(self, canvas_point):
         if self.center is None:
             return False
-        g = self.band.asGeometry()
-        return (g is not None and not g.isEmpty() and
-                g.contains(QgsGeometry.fromPointXY(QgsPointXY(canvas_point))))
+        pts = self.band.points()
+        if len(pts) < 3:
+            return False
+        g = QgsGeometry.fromPolygonXY([pts + [pts[0]]])
+        return g.contains(QgsGeometry.fromPointXY(QgsPointXY(canvas_point)))
+
+    def _edit_name(self, cid):
+        it = self._item_for(cid)
+        if it is not None:
+            self.cut_list.editItem(it, COL_NAME)
 
     def set_center(self, canvas_point):
         self.center = self._to_base(canvas_point)
@@ -1819,6 +1956,13 @@ class GelaendeDock(QDockWidget):
                 not getattr(self, "_restoring", False)):
             # Jedes Rechteck gehört zu einem Eintrag der Liste
             self._auto_cut = self._new_cut(defaults=False)["id"]
+        c = self._cut_by_id(self._active_cut) if self._active_cut else None
+        if c is not None and c.get("provisional") and self.center is not None:
+            # erstes Rechteck nach „+“: jetzt ein richtiger Ausschnitt
+            del c["provisional"]
+            c.update(self._cut_snapshot())
+            self._store_cuts()
+            self._refresh_cut_item(c)
         self.generation += 1
         self.relief = None
         self.relief_state = "none"
@@ -1838,22 +1982,54 @@ class GelaendeDock(QDockWidget):
                     else "Automatisch (außerhalb der Daten)")
         self.zone_combo.setItemText(0, text)
 
+    def _redraw_all(self, *_):
+        self._draw_others()
+        self._update_band()
+
     def _update_band(self, *_):
-        if self.center is None:
-            self.band.reset(Qgis.GeometryType.Polygon)
-            self.marker.hide()
+        """Aktiven Ausschnitt aus dem aktuellen Stand zeichnen."""
+        c = self._cut_by_id(self._active_cut) if self._active_cut else None
+        hidden = (c is not None and not c.get("visible", True) and
+                  not self.btn_tool.isChecked())
+        if self.center is None or hidden:
+            self.band.clear()
             return
-        c = self._zone_center()
-        corners = core.rect_corners(c.x(), c.y(), self.length.value(),
+        zc = self._zone_center()
+        corners = core.rect_corners(zc.x(), zc.y(), self.length.value(),
                                     self.width.value(), self.angle.value())
         try:
             tr = self._tr(self._crs(self._zone_epsg()), self._canvas_crs())
             pts = [tr.transform(QgsPointXY(x, y)) for x, y in corners]
-            self.band.setToGeometry(QgsGeometry.fromPolygonXY([pts + [pts[0]]]))
-            self.marker.setCenter(tr.transform(c))
-            self.marker.show()
+            self.band.set_shape(pts, tr.transform(zc),
+                                c.get("name", "") if c else "", active=True)
         except Exception:  # noqa: BLE001
-            self.band.reset(Qgis.GeometryType.Polygon)
+            self.band.clear()
+
+    def _draw_others(self):
+        """Alle sichtbaren, nicht aktiven Ausschnitte grau zeichnen."""
+        if not hasattr(self, "_others"):
+            return
+        want = {c["id"]: c for c in self._cuts
+                if c["id"] != self._active_cut and c.get("center") and
+                c.get("visible", True)}
+        for cid in list(self._others):
+            if cid not in want:
+                self._drop_item(self._others.pop(cid))
+        for cid, c in want.items():
+            item = self._others.get(cid)
+            if item is None:
+                item = self._others[cid] = CutItem(self.canvas)
+            try:
+                item.set_shape(self._cut_polygon(c), name=c.get("name", ""),
+                               active=False)
+            except Exception:  # noqa: BLE001
+                item.clear()
+
+    def _drop_item(self, item):
+        try:
+            self.canvas.scene().removeItem(item)
+        except RuntimeError:
+            pass
 
     # ===================================================================
     # Höhenvorschau
@@ -2084,6 +2260,9 @@ class GelaendeDock(QDockWidget):
     def eventFilter(self, obj, ev):  # noqa: N802
         if (obj is getattr(self, "tabs", None) and
                 ev.type() == QEvent.Type.Resize):
+            bar = self.tabs.tabBar()
+            if isinstance(bar, FullTabBar):
+                bar.relayout()
             self._fit_timer.start()
         return False
 
@@ -2161,6 +2340,8 @@ class GelaendeDock(QDockWidget):
         self.sum_export.setText(" · ".join([CASE_NAME[case], key, fmt]))
         terrain = ["DGM" if p["model"] == "dgm" else "DOM",
                    "%s m" % fmt_list(p["res"]), p["zone"]]
+        if abs(p["exaggeration"] - 1.0) > 1e-9:
+            terrain.append("%s-fach überhöht" % _f(p["exaggeration"], 1))
         names = self._map_layer_names() \
             if p["texture"] == textures.MAPVIEW else []
         self.sum_layers.setText(", ".join(names) if names
@@ -2185,8 +2366,9 @@ class GelaendeDock(QDockWidget):
                      "Internetverbindung prüfen." % (
                          self.relief_note or "Server nicht erreichbar"))
         if est is not None and est["triangles"] > WARN_TRIANGLES:
-            w.append("Sehr großes Modell. Export und Rhino werden langsam. "
-                     "Im Reiter „2. Gelände“ eine gröbere Auflösung wählen.")
+            w.append("Sehr großes Modell. Export und Weiterbearbeitung werden "
+                     "langsam. Im Reiter „2. Gelände“ eine gröbere Auflösung "
+                     "wählen.")
         if (p["use"] == USE_MODEL and p["placement"] == core.PLACE_GK and
                 not self._forced_mm()):
             w.append("Mit Landeskoordinaten liegt das Modell weit vom "
@@ -2229,7 +2411,7 @@ class GelaendeDock(QDockWidget):
                 n = isolines.count(*self.relief_range, iv)
                 if case == "layers":
                     stack = (n + 1) * self.thick.value() if p["scale_n"] != 1 \
-                        else (n + 1) * iv * f
+                        else (n + 1) * iv * p["exaggeration"] * f
                     self.val_size.setText(_dims(
                         [p["length"] * f, p["width"] * f, stack], unit) + INFO)
                     self.lab_count.setText("Schichten")
@@ -2253,7 +2435,7 @@ class GelaendeDock(QDockWidget):
 
         base_r = core.base_real(p["base"], p["scale_n"])
         X, Y, Z = core.output_dims(p["length"], p["width"], p["scale_n"],
-                                   unit, self.relief, 1.0,
+                                   unit, self.relief, p["exaggeration"],
                                    p["solid"], base_r)
         self.row_count.hide()
         if self.relief_state == "ok":
@@ -2264,16 +2446,13 @@ class GelaendeDock(QDockWidget):
             size = _dims([X, Y], unit) + " · " + self._z_state()
         self.val_size.setText(size)
 
-        long_coords = p["placement"] == core.PLACE_GK
-        est = core.estimate(p["length"], p["width"], p["res"], p["solid"],
-                            long_coords)
-        if p["format"] == "xyz":
-            nbytes = est["nodes"] * (40 if long_coords else 30)
-        elif p["format"] == "obj":
-            nbytes = est["obj_bytes"] + (
-                est["nodes"] * 20 if p["texture"] != textures.NONE else 0)
-        else:
-            nbytes = est["stl_bytes"]
+        est = core.estimate(p["length"], p["width"], p["res"], p["solid"])
+        nbytes = core.file_bytes(
+            p["format"], p["length"], p["width"], p["res"], p["solid"],
+            p["scale_n"], unit, p["placement"],
+            zrange=self._z_range(p),
+            base=base_r, center=(p["cx"], p["cy"]),
+            texture=p["texture"] != textures.NONE)
         txt = _size_text(nbytes)
         tip = "%s Punkte, %s Dreiecke" % (_n(est["nodes"]),
                                           _n(est["triangles"]))
@@ -2289,6 +2468,14 @@ class GelaendeDock(QDockWidget):
         self.val_file.setToolTip(tip)
         self._warnings(p, None if p["format"] == "xyz" else est)
         self._update_cut_state()
+
+    def _z_range(self, p):
+        """Höhenbereich für die Größenschätzung, überhöht ab tiefstem
+        Punkt."""
+        if self.relief_state != "ok" or not self.relief_range:
+            return None
+        lo, hi = self.relief_range
+        return lo, lo + (hi - lo) * p["exaggeration"]
 
     def _lines_bytes(self, p):
         """Grobe Dateigröße der Linien aus der Höhenvorschau: Zahl der
@@ -2327,11 +2514,14 @@ class GelaendeDock(QDockWidget):
             data = []
         if hasattr(self, "_autosave_timer"):
             self._autosave_timer.stop()
-        self._cuts = [c for c in data if isinstance(c, dict) and "id" in c]
+        # Einträge ohne Lage (aus früheren Versionen) still weglassen
+        self._cuts = [c for c in data if isinstance(c, dict) and "id" in c
+                      and c.get("center")]
         self._active_cut = None
         self._fill_cut_list()
         if hasattr(self, "band"):
             self._clear_area()
+            self._draw_others()
 
     def _clear_area(self):
         """Kein Ausschnitt markiert: Rechteck, Kreuz und Höhenvorschau weg,
@@ -2350,19 +2540,31 @@ class GelaendeDock(QDockWidget):
         self._area_changed()
 
     def _store_cuts(self):
+        """Im Projekt speichern. Ein vorläufiger Eintrag (nach „+“, noch
+        ohne Rechteck) wird nicht gespeichert."""
         proj = QgsProject.instance()
+        keep = [c for c in self._cuts if not c.get("provisional")]
         proj.writeEntry(PROJECT_SCOPE, PROJECT_KEY,
-                        json.dumps(self._cuts, ensure_ascii=False))
+                        json.dumps(keep, ensure_ascii=False))
         proj.setDirty(True)
 
+    def _drop_provisional(self):
+        """Vorläufigen Eintrag ohne Rechteck entfernen (Werkzeug beendet,
+        ohne dass ein Ausschnitt gesetzt wurde)."""
+        prov = [c for c in self._cuts if c.get("provisional")]
+        if not prov:
+            return
+        for c in prov:
+            self._cuts.remove(c)
+            if c["id"] == self._active_cut:
+                self._active_cut = None
+        self._fill_cut_list()
+        self._update_cut_state()
+
     def _cut_row_height(self):
-        """Zeilenhöhe der Ausschnittliste: Text oder Lupenknopf, je nachdem
-        was höher ist. Alle Zeilen bekommen genau diese Höhe."""
-        probe = QToolButton()
-        probe.setIcon(QgsApplication.getThemeIcon("/mActionZoomIn.svg"))
-        probe.setAutoRaise(True)
-        return max(self.cut_list.fontMetrics().height() + 8,
-                   probe.sizeHint().height())
+        """Zeilenhöhe der Ausschnittliste: Text oder Symbol, je nachdem was
+        höher ist. Alle Zeilen bekommen genau diese Höhe."""
+        return max(self.cut_list.fontMetrics().height() + 8, 24)
 
     def _fit_cut_list_height(self):
         """Liste so hoch, dass genau drei Ausschnitte Platz haben."""
@@ -2372,42 +2574,91 @@ class GelaendeDock(QDockWidget):
         head = lst.header().sizeHint().height()
         lst.setFixedHeight(head + 3 * self._row_h + 2 * lst.frameWidth())
 
+    def _icon(self, name, c1, c2=None):
+        sel = self.cut_list.palette().color(QPalette.ColorRole.HighlightedText)
+        key = (name, QColor(c1).name(), QColor(c2 or c1).name(), sel.name())
+        cache = self.__dict__.setdefault("_icons", {})
+        if key not in cache:
+            cache[key] = svg_icon(name, c1, c2, selected=sel)
+        return cache[key]
+
+    def _set_item_icons(self, it, c):
+        """Symbole und Tooltips einer Zeile nach dem Zustand des Ausschnitts."""
+        acc = accent_color(self.cut_list)
+        name = c.get("name", "")
+        active = c["id"] == self._active_cut
+        visible = c.get("visible", True)
+        new = bool(c.get("provisional"))
+        font = it.font(COL_NAME)
+        font.setBold(active)            # aktiver Ausschnitt fett
+        font.setItalic(new)             # noch ohne Rechteck: kursiv
+        it.setFont(COL_NAME, font)
+        if new:
+            it.setIcon(COL_EYE, self._icon("eye", GREY))
+            it.setIcon(COL_ZOOM, self._icon("zoom", GREY))
+        else:
+            it.setIcon(COL_EYE, self._icon("eye", acc) if visible
+                       else self._icon("eye_off", GREY))
+            it.setIcon(COL_ZOOM, self._icon("zoom", DARK, acc))
+        it.setToolTip(COL_EYE, tip("cut_eye"))
+        it.setToolTip(COL_ZOOM, tip("cut_zoom", "Ausschnitt „%s“" % name))
+        if new:
+            it.setToolTip(COL_NAME, "<b>%s</b><br>noch nicht auf der Karte "
+                          "gesetzt" % name)
+            return
+        info = "%s m × %s m · Drehung %s °" % (
+            _f(c.get("length", 0), 0), _f(c.get("width", 0), 0),
+            _f(c.get("angle", 0.0), 1))
+        date = self._cut_date(c)
+        it.setToolTip(COL_NAME, "<b>%s</b><br>%s%s" % (
+            name, info, "<br>Zuletzt gespeichert: %s" % date if date else ""))
+
     def _fill_cut_list(self):
         lst = self.cut_list
         lst.blockSignals(True)
+        keep = self._selected_cut_id() or self._active_cut
         lst.clear()
         for c in self._cuts:
-            it = QTreeWidgetItem(["", c.get("name", ""),
-                                  self._cut_date(c), ""])
-            it.setData(0, Qt.ItemDataRole.UserRole, c["id"])
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsEditable)
-            it.setSizeHint(1, QSize(0, self._row_h))
-            if c.get("center"):
-                info = "%s m × %s m · Drehung %s °" % (
-                    _f(c["length"], 0), _f(c["width"], 0),
-                    _f(c.get("angle", 0.0), 1))
-            else:
-                info = "noch ohne Lage auf der Karte"
-            it.setToolTip(1, "<b>%s</b><br>%s<br>Klick lädt den Ausschnitt, "
-                          "Doppelklick benennt ihn um."
-                          % (c.get("name", ""), info))
-            it.setToolTip(2, tip("cuts"))
+            it = QTreeWidgetItem(["", c.get("name", ""), ""])
+            it.setData(COL_NAME, Qt.ItemDataRole.UserRole, c["id"])
+            flags = (it.flags() | Qt.ItemFlag.ItemIsEditable) & \
+                ~Qt.ItemFlag.ItemIsDropEnabled   # nicht verschachteln
+            if c.get("provisional"):
+                flags &= ~Qt.ItemFlag.ItemIsDragEnabled
+            it.setFlags(flags)
+            it.setSizeHint(COL_NAME, QSize(0, self._row_h))
+            self._set_item_icons(it, c)
             lst.addTopLevelItem(it)
-            btn = QToolButton()
-            btn.setIcon(QgsApplication.getThemeIcon("/mActionZoomIn.svg"))
-            btn.setAutoRaise(True)
-            btn.setEnabled(bool(c.get("center")))
-            btn.setToolTip(tip("cut_zoom", "Ausschnitt „%s“"
-                               % c.get("name", "")))
-            btn.clicked.connect(lambda _=False, cid=c["id"]:
-                                self._cut_pick(cid, zoom=True))
-            lst.setItemWidget(it, 0, btn)
-            if c["id"] == self._active_cut:
+            if c["id"] == keep:
                 lst.setCurrentItem(it)
         lst.blockSignals(False)
-        self.btn_cut_del.setEnabled(self._active_cut is not None)
+        self._update_del_button()
         if hasattr(self, "tips"):
             self.tips.watch(lst)
+
+    def _refresh_icons(self):
+        """Symbole, Schrift und Tooltips neu setzen (ohne itemChanged)."""
+        blocked = self.cut_list.blockSignals(True)
+        for i in range(self.cut_list.topLevelItemCount()):
+            it = self.cut_list.topLevelItem(i)
+            c = self._cut_by_id(it.data(COL_NAME, Qt.ItemDataRole.UserRole))
+            if c is not None:
+                self._set_item_icons(it, c)
+        self.cut_list.blockSignals(blocked)
+
+    def _selected_cut_id(self):
+        it = self.cut_list.currentItem()
+        if it is None or not it.isSelected():
+            return None
+        cid = it.data(COL_NAME, Qt.ItemDataRole.UserRole)
+        return cid if self._cut_by_id(cid) is not None else None
+
+    def _update_del_button(self):
+        self.btn_cut_del.setEnabled(self._selected_cut_id() is not None or
+                                    self._active_cut is not None)
+
+    def _cut_selection(self, *_):
+        self._update_del_button()
 
     @staticmethod
     def _cut_date(c):
@@ -2425,7 +2676,7 @@ class GelaendeDock(QDockWidget):
     def _item_for(self, cid):
         for i in range(self.cut_list.topLevelItemCount()):
             it = self.cut_list.topLevelItem(i)
-            if it.data(0, Qt.ItemDataRole.UserRole) == cid:
+            if it.data(COL_NAME, Qt.ItemDataRole.UserRole) == cid:
                 return it
         return None
 
@@ -2460,7 +2711,7 @@ class GelaendeDock(QDockWidget):
                 self, "_measuring", False):
             return
         c = self._cut_by_id(self._active_cut) if self._active_cut else None
-        self.btn_cut_del.setEnabled(c is not None)
+        self._update_del_button()
         title = "EINSTELLUNGEN"
         if c is not None:
             title += " · %s" % c.get("name", "")
@@ -2488,10 +2739,7 @@ class GelaendeDock(QDockWidget):
             self._fill_cut_list()
             return
         self.cut_list.blockSignals(True)
-        it.setText(2, self._cut_date(c))
-        btn = self.cut_list.itemWidget(it, 0)
-        if btn is not None:
-            btn.setEnabled(bool(c.get("center")))
+        self._set_item_icons(it, c)
         self.cut_list.blockSignals(False)
 
     # --- Knöpfe
@@ -2503,7 +2751,7 @@ class GelaendeDock(QDockWidget):
                  for c in self._cuts) if m]
         return "Ausschnitt %d" % (max(nums, default=0) + 1)
 
-    def _new_cut(self, defaults=True):
+    def _new_cut(self, defaults=True, provisional=False):
         """Neuen Ausschnitt aus dem aktuellen Stand anlegen und markieren.
         Koordinaten auf Standard: CAD Landeskoordinaten, Modellbau lokal."""
         self.lock.blockSignals(True)
@@ -2512,7 +2760,10 @@ class GelaendeDock(QDockWidget):
         if defaults:
             self._place = dict(DEFAULT_PLACE)
         c = {"id": uuid.uuid4().hex, "name": self._next_name(),
-             "date": datetime.now().isoformat(timespec="seconds")}
+             "date": datetime.now().isoformat(timespec="seconds"),
+             "visible": True}
+        if provisional:
+            c["provisional"] = True
         self._active_cut = c["id"]
         self._update_output_widgets()
         c.update(self._cut_snapshot())
@@ -2523,15 +2774,26 @@ class GelaendeDock(QDockWidget):
         return c
 
     def _cut_add(self):
-        """+: neuer Ausschnitt aus dem aktuellen Stand, Werkzeug aktiv."""
+        """+: legt sofort einen vorläufigen Eintrag an und schaltet das
+        Kartenwerkzeug ein. Mit dem ersten Rechteck wird er ein richtiger
+        Ausschnitt. Endet das Werkzeug ohne Rechteck, verschwindet er."""
         self._stop_tool()
         self._flush_autosave()
         self.tabs.setCurrentIndex(0)
-        c = self._new_cut()
-        it = self._item_for(c["id"])
+        self._active_cut = None
+        self._place = dict(DEFAULT_PLACE)
+        self._update_output_widgets()
+        self._clear_area()
+        self._new_cut(defaults=False, provisional=True)
+        self._refresh_icons()
+        self._draw_others()
+        self._update_del_button()
         self.btn_tool.setChecked(True)
+        cid = self._active_cut
+        it = self._item_for(cid)
         if it is not None:
-            self.cut_list.editItem(it, 1)
+            self.cut_list.setCurrentItem(it)
+            QTimer.singleShot(0, lambda: self._edit_name(cid))
 
     def _cut_save(self):
         c = self._cut_by_id(self._active_cut) if self._active_cut else None
@@ -2544,8 +2806,10 @@ class GelaendeDock(QDockWidget):
         self._update_cut_state()
 
     def _cut_delete(self):
+        """−: markierten Ausschnitt löschen (sonst den aktiven)."""
         self._stop_tool()
-        c = self._cut_by_id(self._active_cut) if self._active_cut else None
+        cid = self._selected_cut_id() or self._active_cut
+        c = self._cut_by_id(cid) if cid else None
         if c is None:
             return
         ans = QMessageBox.question(
@@ -2554,20 +2818,26 @@ class GelaendeDock(QDockWidget):
             % c.get("name", ""))
         if ans != QMessageBox.StandardButton.Yes:
             return
-        self._autosave_timer.stop()
         self._cuts.remove(c)
-        self._active_cut = None
-        self._store_cuts()
-        self._fill_cut_list()
-        self._clear_area()
+        if cid == self._active_cut:
+            self._autosave_timer.stop()
+            self._active_cut = None
+            self._store_cuts()
+            self._fill_cut_list()
+            self._clear_area()
+        else:
+            self._store_cuts()
+            self._fill_cut_list()
+        self._draw_others()
+        self._update_del_button()
 
     def _cut_renamed(self, it, col):
-        if col != 1:
+        if col != COL_NAME:
             return
-        c = self._cut_by_id(it.data(0, Qt.ItemDataRole.UserRole))
+        c = self._cut_by_id(it.data(COL_NAME, Qt.ItemDataRole.UserRole))
         if c is None:
             return
-        name = it.text(1).strip()
+        name = it.text(COL_NAME).strip()
         if not name:
             self._fill_cut_list()
             return
@@ -2576,24 +2846,102 @@ class GelaendeDock(QDockWidget):
             self._store_cuts()
             self._fill_cut_list()
             self._update_cut_state()
+            self._redraw_all()
 
     def _cut_double(self, it, col):
-        if col != 0:
-            self.cut_list.editItem(it, 1)
+        """Doppelklick auf den Namen aktiviert (Auge und Lupe reagieren schon
+        auf den einfachen Klick)."""
+        if col == COL_NAME:
+            self._cut_activate(it.data(COL_NAME, Qt.ItemDataRole.UserRole))
 
     def _cut_clicked(self, it, col):
-        if col == 0:
+        """Einfacher Klick markiert nur. Auf den Symbolen: Auge blendet ein
+        und aus, Lupe zoomt."""
+        cid = it.data(COL_NAME, Qt.ItemDataRole.UserRole)
+        c = self._cut_by_id(cid)
+        if c is None or c.get("provisional"):
             return
-        self._cut_pick(it.data(0, Qt.ItemDataRole.UserRole))
+        if col == COL_EYE:
+            self._set_visible(c, not c.get("visible", True))
+        elif col == COL_ZOOM:
+            self._cut_zoom(cid)
+        self._update_del_button()
 
-    def _cut_pick(self, cid, zoom=False):
-        """Ausschnitt laden und markieren, optional darauf zoomen."""
+    def _set_visible(self, c, on):
+        if c.get("visible", True) == on:
+            return
+        c["visible"] = on
+        self._store_cuts()
+        self._refresh_cut_item(c)
+        self._redraw_all()
+
+    def _cut_menu(self, pos):
+        """Rechtsklick: Umbenennen, Duplizieren."""
+        it = self.cut_list.itemAt(pos)
+        if it is None:
+            return
+        self.cut_list.setCurrentItem(it)
+        cid = it.data(COL_NAME, Qt.ItemDataRole.UserRole)
+        menu = QMenu(self.cut_list)
+        a_ren = menu.addAction("Umbenennen")
+        a_dup = menu.addAction("Duplizieren")
+        c = self._cut_by_id(cid)
+        a_dup.setEnabled(c is not None and not c.get("provisional"))
+        act = menu.exec(self.cut_list.viewport().mapToGlobal(pos))
+        if act is a_ren:
+            self.cut_list.editItem(it, COL_NAME)
+        elif act is a_dup:
+            self._cut_duplicate(cid)
+
+    def _cut_reordered(self):
+        """Nach dem Ziehen: Reihenfolge der Liste übernehmen und speichern."""
+        order = []
+        for i in range(self.cut_list.topLevelItemCount()):
+            it = self.cut_list.topLevelItem(i)
+            c = self._cut_by_id(it.data(COL_NAME, Qt.ItemDataRole.UserRole))
+            if c is not None and c not in order:
+                order.append(c)
+        order += [c for c in self._cuts if c not in order]
+        self._cuts = order
+        self._store_cuts()
+        self._fill_cut_list()
+
+    def _copy_name(self, name):
+        names = {c.get("name", "") for c in self._cuts}
+        cand = "%s Kopie" % name
+        k = 2
+        while cand in names:
+            cand = "%s Kopie %d" % (name, k)
+            k += 1
+        return cand
+
+    def _cut_duplicate(self, cid):
+        """Kopie mit Lage und Einstellungen, direkt unter dem Original. Die
+        Kopie wird aktiv."""
+        self._stop_tool()
+        self._flush_autosave()
+        c = self._cut_by_id(cid)
+        if c is None:
+            return
+        new = copy.deepcopy(c)
+        new.update({"id": uuid.uuid4().hex,
+                    "name": self._copy_name(c.get("name", "")),
+                    "date": datetime.now().isoformat(timespec="seconds"),
+                    "visible": True})
+        self._cuts.insert(self._cuts.index(c) + 1, new)
+        self._store_cuts()
+        self._fill_cut_list()
+        self._cut_activate(new["id"])
+        return new
+
+    def _cut_activate(self, cid):
+        """Ausschnitt aktivieren: Einstellungen laden, auf der Karte blau."""
+        c = self._cut_by_id(cid)
+        if c is None:
+            return
         if cid != self._active_cut:
             self._stop_tool()
             self._flush_autosave()
-            c = self._cut_by_id(cid)
-            if c is None:
-                return
             self._active_cut = c["id"]
             d = dict(c.get("settings", {}))
             d.update({"length": c["length"], "width": c["width"],
@@ -2609,12 +2957,21 @@ class GelaendeDock(QDockWidget):
             if self._cut_dirty():
                 c.update(self._cut_snapshot())
                 self._store_cuts()
+        if not c.get("visible", True):
+            c["visible"] = True
+            self._store_cuts()
         it = self._item_for(cid)
         if it is not None:
             self.cut_list.blockSignals(True)
             self.cut_list.setCurrentItem(it)
             self.cut_list.blockSignals(False)
-        self.btn_cut_del.setEnabled(True)
+        self._refresh_icons()
+        self._redraw_all()
+        self._update_cut_state()
+
+    def _cut_pick(self, cid, zoom=False):
+        """Aktivieren, optional zoomen (für ältere Aufrufe)."""
+        self._cut_activate(cid)
         if zoom:
             self._cut_zoom(cid)
 
@@ -2634,9 +2991,12 @@ class GelaendeDock(QDockWidget):
         return [tr.transform(QgsPointXY(x, y)) for x, y in corners]
 
     def _cut_zoom(self, cid):
+        """Nur zoomen, nicht aktivieren. Ausgeblendete werden eingeblendet."""
         c = self._cut_by_id(cid)
         if c is None or not c.get("center"):
             return
+        if not c.get("visible", True):
+            self._set_visible(c, True)
         try:
             pts = self._cut_polygon(c)
         except Exception:  # noqa: BLE001
@@ -2671,7 +3031,7 @@ class GelaendeDock(QDockWidget):
             "<a href='https://www.andreasauer.at'>www.andreasauer.at</a></p>"
             "<p>Exportiert Laserscan-Höhendaten des Landes Tirol als "
             "3D-Geländemodell, für den 3D-Druck, als Höhenlinienplan oder "
-            "als Schichtenmodell zum Lasern.</p>"
+            "als Schichtenmodell zum Laserschneiden.</p>"
             "<p><b>Lizenz:</b> GNU General Public License, Version 2 oder "
             "später<br>Quellcode und Fehlermeldungen: "
             "<a href='https://github.com/Andreas-Auer/gelaende-tirol'>"
@@ -2706,8 +3066,8 @@ class GelaendeDock(QDockWidget):
             if est["triangles"] > WARN_TRIANGLES:
                 ans = QMessageBox.question(
                     self, "Sehr großes Modell", "Das Modell hat über %s "
-                    "Millionen Dreiecke. Export und Weiterarbeit in Rhino "
-                    "werden langsam.\nEine gröbere Auflösung im Reiter "
+                    "Millionen Dreiecke. Export und Weiterbearbeitung in CAD- "
+                    "oder 3D-Programmen werden langsam.\nEine gröbere Auflösung im Reiter "
                     "„2. Gelände“ verkleinert das Modell.\n\nTrotzdem "
                     "exportieren?" % _n(est["triangles"] / 1e6))
                 if ans != QMessageBox.StandardButton.Yes:
@@ -2820,6 +3180,8 @@ class GelaendeDock(QDockWidget):
                 z = sm["extent"][2]
                 dims = _dims([p["length"] * f, p["width"] * f, z], unit)
                 msg = "%s gespeichert: %s · %s" % (what, files, dims)
+            if abs(p["exaggeration"] - 1.0) > 1e-9:
+                msg += " · Höhen %s-fach überhöht" % _f(p["exaggeration"], 1)
             if task.texture_error:
                 bar.pushWarning(TITLE, msg + " · Ohne Textur, weil sie "
                                 "nicht erstellt werden konnte: "
@@ -2872,7 +3234,7 @@ class GelaendeDock(QDockWidget):
                     pass
         try:
             self.canvas.mapToolSet.disconnect(self._tool_changed)
-            self.canvas.destinationCrsChanged.disconnect(self._update_band)
+            self.canvas.destinationCrsChanged.disconnect(self._redraw_all)
             proj = QgsProject.instance()
             proj.layersRemoved.disconnect(self._sync_basemap_buttons)
             proj.readProject.disconnect(self._load_cuts)
@@ -2885,6 +3247,7 @@ class GelaendeDock(QDockWidget):
                                      Qgis.MessageLevel.Info)
         if self.canvas.mapTool() == self.tool:
             self.canvas.unsetMapTool(self.tool)
-        self.band.reset(Qgis.GeometryType.Polygon)
-        self.canvas.scene().removeItem(self.marker)
-        self.canvas.scene().removeItem(self.band)
+        self._drop_item(self.band)
+        for item in self._others.values():
+            self._drop_item(item)
+        self._others = {}
