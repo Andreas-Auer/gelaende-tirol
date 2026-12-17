@@ -12,13 +12,13 @@ email=andreas.j.auer@outlook.com
 homepage=https://github.com/Andreas-Auer/gelaende-tirol
 repository=https://github.com/Andreas-Auer/gelaende-tirol
 tracker=https://github.com/Andreas-Auer/gelaende-tirol/issues
-license=GPL-2.0-or-later
+license=GPL-3.0-or-later
 category=Raster
 icon=icon.png
 experimental=False
 deprecated=False
 hasProcessingProvider=no
 tags=tyrol,tirol,austria,dem,dtm,dsm,lidar,terrain,3d,3d print,3mf,stl,obj,contour,laser cutting,dxf,svg,pdf,wcs
-changelog=1.2: New extents always start with default values (duplicate keeps them), map tool without active extent works like +, numbered file names and last export folder remembered, Shift draws a square, cancel a running export with a button or Esc, new icon, clearer zone names.
+changelog=1.2: New extents always start with default values (duplicate keeps them), map tool without active extent works like +, numbered file names and last export folder remembered, Shift draws a square, cancel a running export with a button or Esc, new icon, clearer zone names. License changed to GPL-3.0-or-later with additional terms (author attribution, marking of modified versions, name and logo).
     1.1: All extents shown on the map, extent list with visibility, zoom and duplicate, active extent in bold and activated by double-click, reorder by drag and drop, new extent appears in the list immediately, 3MF export for 3D print, vertical exaggeration, more accurate file size estimate, start with orthophoto zoomed to Tyrol.
     1.0: First public release.

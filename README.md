@@ -47,4 +47,4 @@ Please report problems and ideas under [Issues](https://github.com/Andreas-Auer/
 
 ## Licence
 
-© 2026 Andreas Auer, Innsbruck · [www.andreasauer.at](https://www.andreasauer.at) · GNU General Public License version 2 or later, see [LICENSE](LICENSE).
+© 2026 Andreas Auer, Innsbruck · [www.andreasauer.at](https://www.andreasauer.at) · GNU General Public License version 3 or later with additional terms under section 7 (author attribution must be retained, modified versions must be marked as modified, the name and logo are not licensed), see [LICENSE](LICENSE). Versions up to 1.1 were released under GPL version 2 or later.

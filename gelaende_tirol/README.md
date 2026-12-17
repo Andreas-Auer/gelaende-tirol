@@ -25,7 +25,7 @@ QGIS plugin that exports airborne laser scanning elevation data of the Austrian 
 - Höhenmodelle und Orthofoto: „Datenquelle: Land Tirol - data.tirol.gv.at“, Lizenz CC BY 4.0 (https://www.tirol.gv.at/data/nutzungsbedingungen)
 - Hintergrundkarten: „Datenquelle: basemap.at“, Lizenz CC BY 4.0 (https://basemap.at)
 - Die Quellenangabe steht im Plugin, in den Kopfzeilen der exportierten Dateien und bei den Hintergrundkarten in den Layer-Eigenschaften.
-- Plugin: © 2026 Andreas Auer, Innsbruck · www.andreasauer.at · andreas.j.auer@outlook.com · Lizenz GNU GPL Version 2 oder später (Datei LICENSE)
+- Plugin: © 2026 Andreas Auer, Innsbruck · www.andreasauer.at · andreas.j.auer@outlook.com · Lizenz GNU GPL Version 3 oder später mit Zusatzbedingungen nach § 7 (Datei LICENSE): Der Name des Autors muss in allen Kopien und veränderten Fassungen erhalten bleiben (Info-Fenster, metadata.txt, LICENSE), veränderte Fassungen müssen als solche gekennzeichnet sein und dürfen nicht als Original ausgegeben werden, Name „Geländemodell Tirol“ und Logo sind nicht mitlizenziert. Versionen bis 1.1 standen unter GPL Version 2 oder später.
 - Quellcode und Fehlermeldungen: https://github.com/Andreas-Auer/gelaende-tirol
 
 ## Anleitung (Deutsch)
