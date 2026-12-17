@@ -1,4 +1,4 @@
-# Geländemodell Tirol (Version 1.1)
+# Geländemodell Tirol (Version 1.2)
 
 QGIS plugin that exports airborne laser scanning elevation data of the Austrian state of Tyrol for a freely rotated extent: as 3D terrain model for CAD, for 3D printing, as contour plan or as layered model for laser cutting.
 
@@ -49,14 +49,14 @@ Das Panel hat vier Boxen, darunter fest den Knopf **Exportieren …** und das Im
 - Ein Klick markiert eine Zeile. Ein Doppelklick auf den Namen aktiviert den Ausschnitt: sein Name steht dann fett, seine Einstellungen stehen unten, jede Änderung wird automatisch in ihm gespeichert.
 - Umbenennen mit einem langsamen zweiten Klick auf den markierten Namen oder über den Rechtsklick. Der Rechtsklick bietet außerdem **Duplizieren** (Kopie mit Lage und Einstellungen, wird aktiv).
 - Die Reihenfolge lässt sich durch Ziehen einer Zeile ändern. Abgelegt wird nur zwischen den Zeilen.
-- **+** legt sofort einen Eintrag „Ausschnitt N“ an (höchste vorhandene Nummer plus 1) und schaltet das Kartenwerkzeug ein. Der Name lässt sich gleich ändern. Solange noch kein Rechteck gesetzt ist, steht der Eintrag kursiv, Auge und Lupe sind ohne Wirkung und er wird nicht gespeichert. Endet das Werkzeug ohne Rechteck (Esc, Enter, anderes Werkzeug, Reiterwechsel, Eingabe im Panel), verschwindet der Eintrag wieder. Mit dem ersten Rechteck wird er ein gespeicherter Ausschnitt. Er übernimmt die Einstellungen der Reiter 2 und 3, die Koordinaten stehen auf dem Standard (CAD Landeskoordinaten, Modellbau lokal).
-- Jedes Rechteck auf der Karte gehört zu einem Eintrag. Wird ohne aktiven Eintrag gezeichnet, entsteht automatisch einer.
+- **+** legt sofort einen Eintrag „Ausschnitt N“ an (höchste vorhandene Nummer plus 1) und schaltet das Kartenwerkzeug ein. Der Name lässt sich gleich ändern. Solange noch kein Rechteck gesetzt ist, steht der Eintrag kursiv, Auge und Lupe sind ohne Wirkung und er wird nicht gespeichert. Endet das Werkzeug ohne Rechteck (Esc, Enter, anderes Werkzeug, Reiterwechsel, Eingabe im Panel), verschwindet der Eintrag wieder. Mit dem ersten Rechteck wird er ein gespeicherter Ausschnitt. Alle Werte der Reiter 2 und 3 starten mit den Standardwerten (z. B. CAD 1 : 1, 3D-Druck 1 : 200, Überhöhung 1,0, Koordinaten CAD Landeskoordinaten, Modellbau lokal). Der zuletzt gewählte Fall (z. B. 3D-Druck) bleibt. Nur **Duplizieren** übernimmt die Werte eines bestehenden Ausschnitts.
+- Jedes Rechteck auf der Karte gehört zu einem Eintrag. Ist kein Ausschnitt aktiv, wirkt der Knopf „Ausschnitt auf der Karte erstellen oder bearbeiten“ wie **+**.
 - **−** löscht den markierten Ausschnitt nach Rückfrage aus der Liste und von der Karte. Ein Projektwechsel räumt die Karte ebenso.
 - Die Liste zeigt genau drei Zeilen und wird mit dem QGIS-Projekt gespeichert, auch die Sichtbarkeit.
 
 **EINSTELLUNGEN**
-- **1. Ausschnitt:** „Ausschnitt auf der Karte erstellen oder bearbeiten“ (Klick: Mittelpunkt, Ziehen auf freier Fläche: neues Rechteck, Ziehen im Rechteck: verschieben, Enter: übernehmen und beenden, Esc: zurück zum Stand vor dem Einschalten). Enter und Esc wirken, solange das Werkzeug aktiv ist, unabhängig davon, wo der Fokus liegt, außer in Texteingaben, Länge x, Breite y, Drehung (positiv gegen den Uhrzeigersinn). Das Schloss koppelt Länge und Breite und ist standardmäßig offen.
-- **2. Gelände:** Höhenmodell (DGM oder DOM), Auflösung 0,5 bis 10,0 m (Faustregel im Tooltip, Warnung in der Modellinformation), Überhöhung (Faktor 1,0 bis 3,0, ab dem tiefsten Punkt des Ausschnitts, der Sockel wird nicht überhöht, für alle vier Fälle), Meridianstreifen (automatisch M28 oder M31). Ist die Überhöhung größer als 1,0, steht sie in der Modellinformation, in der Meldung nach dem Export und im Dateikopf. Höhenlinien und Schichten behalten ihre echten Höhenwerte, beim Schichtenmodell wird der Schichtabstand entsprechend feiner, beim Höhenlinienplan ändern sich nur die Z-Werte im DXF 3D.
+- **1. Ausschnitt:** „Ausschnitt auf der Karte erstellen oder bearbeiten“ (Klick: Mittelpunkt, Ziehen auf freier Fläche: neues Rechteck, mit gedrückter Shift-Taste ein Quadrat in Landeskoordinaten, Ziehen im Rechteck: verschieben, Enter: übernehmen und beenden, Esc: zurück zum Stand vor dem Einschalten). Enter und Esc wirken, solange das Werkzeug aktiv ist, unabhängig davon, wo der Fokus liegt, außer in Texteingaben, Länge x, Breite y, Drehung (positiv gegen den Uhrzeigersinn). Das Schloss koppelt Länge und Breite und ist standardmäßig offen.
+- **2. Gelände:** Höhenmodell (DGM oder DOM), Auflösung 0,5 bis 10,0 m (Faustregel im Tooltip, Warnung in der Modellinformation), Überhöhung (Faktor 1,0 bis 3,0, ab dem tiefsten Punkt des Ausschnitts, der Sockel wird nicht überhöht, für alle vier Fälle), Meridianstreifen (automatisch, M28 – Tirol West oder M31 – Tirol Ost). Ist die Überhöhung größer als 1,0, steht sie in der Modellinformation, in der Meldung nach dem Export und im Dateikopf. Höhenlinien und Schichten behalten ihre echten Höhenwerte, beim Schichtenmodell wird der Schichtabstand entsprechend feiner, beim Höhenlinienplan ändern sich nur die Z-Werte im DXF 3D.
 - **3. Export:** Verwenden für (CAD oder Modellbau) und Exportieren als (3D-Modell oder Höhenlinien) ergeben vier Fälle:
 
 | | 3D-Modell | Höhenlinien |
@@ -86,7 +86,9 @@ Alle Felder, Knöpfe und Boxen haben feste Höhen und Positionen, beim Umschalte
 
 Schnittlinien rot, Gravur und Beschriftung blau. Seitengröße bei SVG und PDF = Modellgröße.
 
-Dateinamen: `<Ausschnitt>_<Fall>_<Maßstab>`, z. B. `Bergisel_Schichtenmodell_1-200.svg`.
+Dateinamen: `<Ausschnitt>_<Fall>_<Maßstab>_<Nummer>`, z. B. `Bergisel_Schichtenmodell_1-200_01.svg`. Die Nummer zählt fortlaufend (_01 bis _99, danach dreistellig), damit nichts überschrieben wird, auch Begleitdateien wie Material und Textur zählen. Vorgeschlagen wird der zuletzt verwendete Exportordner.
+
+Während eines Exports wird der Knopf zu **Export abbrechen**. Auch die Esc-Taste bricht ab (nicht in Texteingaben und nicht bei offenem Dialog). Angefangene Dateien werden gelöscht.
 
 ### Voraussetzungen
 

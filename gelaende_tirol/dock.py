@@ -37,6 +37,7 @@ from . import boundary, core, isolines, textures
 from .mapitems import CutItem
 from .maptool import AreaTool
 from .task import (RESULT_3D, RESULT_LINES, USE_CAD, USE_MODEL, ExportTask,
+                   plain_name,
                    PreviewTask)
 from .widgets import (DARK, GREY, LinkBracket, TipDelay, UnitSpin, ValueBox,
                       WheelGuard, accent_color, fmt_list, svg_icon)
@@ -168,8 +169,9 @@ TIPS = {
         "Legt sofort einen neuen Eintrag an und schaltet das Kartenwerkzeug "
         "ein. Solange noch kein Rechteck gesetzt ist, steht der Eintrag "
         "kursiv.",
-        "Er übernimmt die Einstellungen der Reiter 2 und 3. Die Koordinaten "
-        "stehen auf dem Standard: CAD Landeskoordinaten, Modellbau lokal.",
+        "Alle Werte der Reiter 2 und 3 starten mit den Standardwerten, der "
+        "gewählte Fall (z. B. 3D-Druck) bleibt. Nur „Duplizieren“ übernimmt "
+        "die Werte eines bestehenden Ausschnitts.",
         "Er heißt „Ausschnitt N“ mit der nächsten freien Nummer. Der Name "
         "lässt sich gleich ändern.",
         "Endet das Werkzeug, ohne dass ein Rechteck gesetzt wurde (Esc, "
@@ -184,12 +186,14 @@ TIPS = {
         "Schaltet das Kartenwerkzeug ein oder aus.",
         "<b>Klick:</b> Mittelpunkt setzen",
         "<b>Ziehen auf freier Fläche:</b> neues Rechteck aufziehen",
+        "<b>Shift beim Ziehen:</b> Quadrat statt Rechteck",
         "<b>Ziehen im Rechteck:</b> Ausschnitt verschieben",
         "<b>Enter:</b> übernehmen und beenden",
         "<b>Esc:</b> abbrechen. Lage und Größe springen auf den Stand vor "
         "dem Einschalten zurück.",
-        "Ist kein Ausschnitt aktiv, legt das erste Rechteck automatisch "
-        "einen neuen Eintrag in der Liste an.",
+        "Ist kein Ausschnitt aktiv, wirkt der Knopf wie „+“: Ein neuer "
+        "Eintrag erscheint sofort in der Liste, mit den Standardwerten. "
+        "Ohne gesetztes Rechteck verschwindet er wieder.",
         "Das Werkzeug beendet sich auch bei jeder anderen Eingabe."]),
     "length": ("Länge x", [
         "Ausdehnung des Ausschnitts in der Natur entlang der x-Achse des "
@@ -344,8 +348,14 @@ TIPS = {
     "export": ("Exportieren", [
         "Fragt nach dem Speicherort und erzeugt die Datei mit den aktuellen "
         "Einstellungen.",
+        "Der Dateiname bekommt eine fortlaufende Nummer (_01, _02 …), damit "
+        "nichts überschrieben wird. Vorgeschlagen wird der zuletzt "
+        "verwendete Ordner.",
         "Der Export läuft im Hintergrund, der Fortschritt steht unten rechts "
         "in QGIS."]),
+    "export_cancel": ("Export abbrechen", [
+        "Bricht den laufenden Export ab, auch mit der Esc-Taste.",
+        "Angefangene Dateien werden gelöscht."]),
     "info": ("Über dieses Plugin", ["Version, Autor, Lizenz und "
                                     "Datenquellen."]),
 }
@@ -728,6 +738,25 @@ def _safe_name(text):
     return out[:60]
 
 
+def next_file_name(folder, base, ext):
+    """Nächster freier Name „base_01.ext“, „base_02.ext“ … (ab 100
+    dreistellig). Belegt ist eine Nummer auch, wenn nur eine Begleitdatei
+    (Material, Textur, Legende) mit diesem Namen existiert."""
+    try:
+        names = {n.lower() for n in os.listdir(folder)}
+    except OSError:
+        names = set()
+    n = 1
+    while True:
+        stem = "%s_%02d" % (base, n)
+        plain = plain_name(stem)
+        cand = (stem + "." + ext, plain + "." + ext, plain + ".mtl",
+                plain + "_textur.jpg", plain + "_legende.png")
+        if not any(c.lower() in names for c in cand):
+            return stem + "." + ext
+        n += 1
+
+
 def _read_version():
     try:
         path = os.path.join(os.path.dirname(__file__), "metadata.txt")
@@ -885,6 +914,35 @@ class ToolKeys(QObject):
         return True
 
 
+class ExportKeys(ToolKeys):
+    """Esc bricht einen laufenden Export ab, solange er läuft. Gleiche
+    Regeln wie beim Kartenwerkzeug: nicht in Texteingaben, nicht bei
+    offenem Dialog oder Menü."""
+
+    KEYS = (Qt.Key.Key_Escape,)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t not in (QEvent.Type.KeyPress, QEvent.Type.ShortcutOverride):
+            return False
+        try:
+            key = ev.key()
+        except AttributeError:
+            return False
+        if key not in self.KEYS or ev.modifiers() not in (
+                Qt.KeyboardModifier.NoModifier,
+                Qt.KeyboardModifier.KeypadModifier):
+            return False
+        if (QApplication.activeModalWidget() is not None or
+                QApplication.activePopupWidget() is not None or
+                self._typing(QApplication.focusWidget())):
+            return False
+        ev.accept()
+        if t == QEvent.Type.KeyPress and not ev.isAutoRepeat():
+            self.dock._cancel_export()
+        return True
+
+
 class GelaendeDock(QDockWidget):
     def __init__(self, iface, parent=None):
         super().__init__(TITLE, parent)
@@ -922,6 +980,11 @@ class GelaendeDock(QDockWidget):
         self._tool_backup = None
         self._keys = ToolKeys(self)
         self._keys_on = False
+        self._export_keys = ExportKeys(self)
+        self._export_keys_on = False
+        self._exporting = False
+        self._cancel_pending = False
+        self._render_job = None
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setSingleShot(True)
         self._autosave_timer.setInterval(400)
@@ -938,6 +1001,9 @@ class GelaendeDock(QDockWidget):
 
         _fit_label_width()
         self._build_ui()
+        # Werkseinstellungen, Grundlage für jeden neuen Ausschnitt
+        self._factory = self._collect_settings(geometry=True)
+        self._adding = False
         self._load_settings()
         self._connect()
         self._case_changed()
@@ -1160,7 +1226,7 @@ class GelaendeDock(QDockWidget):
         _sep(v)
         self.tool_hints = _hint("•  Klick: Mittelpunkt setzen\n"
                                 "•  Ziehen auf freier Fläche: neues Rechteck "
-                                "aufziehen\n"
+                                "aufziehen, mit Shift ein Quadrat\n"
                                 "•  Ziehen im Rechteck: Ausschnitt verschieben\n"
                                 "•  Enter: übernehmen und beenden\n"
                                 "•  Esc: zurück zum Stand davor")
@@ -1373,7 +1439,7 @@ class GelaendeDock(QDockWidget):
         self.text_h.valueChanged.connect(self._labels_changed)
         self.fmt.currentIndexChanged.connect(self._fmt_changed)
         self.texture.currentIndexChanged.connect(self._update_info)
-        self.btn_export.clicked.connect(self._export)
+        self.btn_export.clicked.connect(self._export_clicked)
         self.btn_cut_add.clicked.connect(self._cut_add)
         self.btn_cut_del.clicked.connect(self._cut_delete)
         self.btn_info.clicked.connect(self._show_info)
@@ -1800,6 +1866,13 @@ class GelaendeDock(QDockWidget):
         spin.blockSignals(False)
 
     def _toggle_tool(self, on):
+        if on and self._active_cut is None and not self._adding:
+            # ohne aktiven Ausschnitt wie „+“: Eintrag sofort anlegen
+            self.btn_tool.blockSignals(True)
+            self.btn_tool.setChecked(False)
+            self.btn_tool.blockSignals(False)
+            self._cut_add()
+            return
         if on:
             self._remember_before_tool()
             c = self._cut_by_id(self._active_cut) if self._active_cut else None
@@ -1932,13 +2005,21 @@ class GelaendeDock(QDockWidget):
                                  self._move_start.y() + b.y() - a.y())
         self._area_changed()
 
-    def draw_area(self, p1, p2):
+    def draw_area(self, p1, p2, square=False):
+        """Rechteck vom Startpunkt p1 zum Punkt p2 (Kartenkoordinaten).
+        square: Quadrat in Landeskoordinaten (Shift), Seite = längere Seite,
+        vom Startpunkt aus in Zugrichtung."""
         self.center = self._to_base(QgsPointXY((p1.x() + p2.x()) / 2,
                                                (p1.y() + p2.y()) / 2))
         epsg = self._zone_epsg()
         tr = self._tr(self._canvas_crs(), self._crs(epsg))
         a = tr.transform(QgsPointXY(p1))
         b = tr.transform(QgsPointXY(p2))
+        if square:
+            dx, dy = b.x() - a.x(), b.y() - a.y()
+            side = max(abs(dx), abs(dy))
+            b = QgsPointXY(a.x() + (side if dx >= 0 else -side),
+                           a.y() + (side if dy >= 0 else -side))
         length = max(1.0, abs(b.x() - a.x()))
         width = max(1.0, abs(b.y() - a.y()))
         zc = QgsPointXY((a.x() + b.x()) / 2, (a.y() + b.y()) / 2)
@@ -1954,7 +2035,9 @@ class GelaendeDock(QDockWidget):
     def _area_changed(self, *_):
         if (self.center is not None and self._active_cut is None and
                 not getattr(self, "_restoring", False)):
-            # Jedes Rechteck gehört zu einem Eintrag der Liste
+            # Jedes Rechteck gehört zu einem Eintrag der Liste,
+            # neue Einträge starten mit den Standardwerten
+            self._reset_to_defaults(keep_geometry=True)
             self._auto_cut = self._new_cut(defaults=False)["id"]
         c = self._cut_by_id(self._active_cut) if self._active_cut else None
         if c is not None and c.get("provisional") and self.center is not None:
@@ -2781,19 +2864,41 @@ class GelaendeDock(QDockWidget):
         self._flush_autosave()
         self.tabs.setCurrentIndex(0)
         self._active_cut = None
-        self._place = dict(DEFAULT_PLACE)
-        self._update_output_widgets()
+        self._reset_to_defaults()
         self._clear_area()
         self._new_cut(defaults=False, provisional=True)
         self._refresh_icons()
         self._draw_others()
         self._update_del_button()
-        self.btn_tool.setChecked(True)
+        self._adding = True
+        try:
+            self.btn_tool.setChecked(True)
+        finally:
+            self._adding = False
         cid = self._active_cut
         it = self._item_for(cid)
         if it is not None:
             self.cut_list.setCurrentItem(it)
             QTimer.singleShot(0, lambda: self._edit_name(cid))
+
+    def _reset_to_defaults(self, keep_geometry=False):
+        """Alle Werte der Reiter auf die Werkseinstellungen, der gewählte
+        Fall („Verwenden für“, „Exportieren als“) bleibt stehen."""
+        d = dict(self._factory)
+        d["use"], d["result"] = self._use(), self._result()
+        if keep_geometry:
+            for k in ("length", "width", "angle", "lock"):
+                d.pop(k, None)
+        was = getattr(self, "_restoring", False)
+        self._restoring = True      # kein Auto-Eintrag während des Setzens
+        try:
+            self._apply_settings(d)
+            self._place = dict(DEFAULT_PLACE)
+            self._case_changed()
+            self._model_changed()
+            self._update_output_widgets()
+        finally:
+            self._restoring = was
 
     def _cut_save(self):
         c = self._cut_by_id(self._active_cut) if self._active_cut else None
@@ -3075,9 +3180,10 @@ class GelaendeDock(QDockWidget):
         ext = p["format"]
         c = self._cut_by_id(self._active_cut) if self._active_cut else None
         base = _safe_name(c.get("name", "")) if c else ""
-        name = "%s_%s_1-%d.%s" % (base or "Gelaende", FILE_CASE[p["case"]],
-                                  p["scale_n"], ext)
-        start = os.path.join(os.path.expanduser("~/Desktop"), name)
+        folder = self._export_dir()
+        name = next_file_name(folder, "%s_%s_1-%d" % (
+            base or "Gelaende", FILE_CASE[p["case"]], p["scale_n"]), ext)
+        start = os.path.join(folder, name)
         path, _ = QFileDialog.getSaveFileName(
             self, "Exportieren als %s" % CASE_NAME[p["case"]], start,
             "%s (*.%s)" % (ext.upper(), ext))
@@ -3086,15 +3192,73 @@ class GelaendeDock(QDockWidget):
         if not path.lower().endswith("." + ext):
             path += "." + ext
         p["path"] = path
+        QgsSettings().setValue(SETTINGS + "export_dir",
+                               os.path.dirname(path))
         self._save_settings()
         self._remember_in_cut()
-        self.btn_export.setEnabled(False)
+        self._export_running(True)
         if p["texture"] == textures.MAPVIEW:
             self._render_map(p)
         else:
             self._start_export(p)
 
+    def _export_dir(self):
+        """Zuletzt verwendeter Exportordner, sonst der Schreibtisch."""
+        d = QgsSettings().value(SETTINGS + "export_dir", "")
+        if d and os.path.isdir(d):
+            return d
+        desk = os.path.expanduser("~/Desktop")
+        return desk if os.path.isdir(desk) else os.path.expanduser("~")
+
+    # ----- Export läuft: Knopf wird zu „Export abbrechen“, Esc bricht ab
+    def _export_running(self, on):
+        self._exporting = on
+        self.btn_export.setText("Export abbrechen" if on else
+                                "Exportieren …")
+        self.btn_export.setToolTip(tip("export_cancel" if on else "export"))
+        self.btn_export.setEnabled(True)
+        app = QApplication.instance()
+        if app is not None:
+            if on and not self._export_keys_on:
+                app.installEventFilter(self._export_keys)
+                self._export_keys_on = True
+            elif not on and self._export_keys_on:
+                app.removeEventFilter(self._export_keys)
+                self._export_keys_on = False
+
+    def _export_clicked(self):
+        if getattr(self, "_exporting", False):
+            self._cancel_export()
+        else:
+            self._export()
+
+    def _cancel_export(self):
+        """Laufenden Export abbrechen (Knopf oder Esc)."""
+        if not getattr(self, "_exporting", False):
+            return
+        self.btn_export.setEnabled(False)
+        self.btn_export.setText("Wird abgebrochen …")
+        if self._render_job is not None:
+            # Kartenansicht wird noch gerendert: Export gar nicht starten
+            self._cancel_pending = True
+            self._render_job.cancel()
+            return
+        if self.task is not None:
+            self.task.cancel()
+
     def _start_export(self, p):
+        if getattr(self, "_cancel_pending", False):
+            self._cancel_pending = False
+            tmp = p.get("map_texture")
+            if tmp:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            self._export_running(False)
+            self.iface.messageBar().pushInfo(TITLE, "Export abgebrochen.")
+            return
+        p["started"] = datetime.now().timestamp()
         self.task = ExportTask(p, self._export_done)
         QgsApplication.taskManager().addTask(self.task)
         self.iface.messageBar().pushInfo(
@@ -3148,9 +3312,27 @@ class GelaendeDock(QDockWidget):
             TITLE, "Kartenansicht wird für die Textur gerendert …")
         job.start()
 
+    def _remove_partial(self, p):
+        """Beim Abbruch angefangene Dateien entfernen (nur solche, die
+        während dieses Exports geschrieben wurden)."""
+        path = p.get("path")
+        if not path:
+            return
+        folder = os.path.dirname(path)
+        stem = os.path.join(folder, plain_name(
+            os.path.splitext(os.path.basename(path))[0]))
+        t0 = p.get("started", 0) - 2
+        for f in (path, stem + ".mtl", stem + "_textur.jpg",
+                  stem + "_legende.png"):
+            try:
+                if os.path.isfile(f) and os.path.getmtime(f) >= t0:
+                    os.remove(f)
+            except OSError:
+                pass
+
     def _export_done(self, task, ok):
         self.task = None
-        self.btn_export.setEnabled(True)
+        self._export_running(False)
         tmp = task.p.get("map_texture")
         if tmp:
             try:
@@ -3191,6 +3373,7 @@ class GelaendeDock(QDockWidget):
         elif task.error:
             self._show_export_error(task)
         else:
+            self._remove_partial(task.p)
             bar.pushInfo(TITLE, "Export abgebrochen.")
 
     def _show_export_error(self, task):
@@ -3224,6 +3407,10 @@ class GelaendeDock(QDockWidget):
     def cleanup(self):
         self._flush_autosave()
         self._key_filter(False)
+        app = QApplication.instance()
+        if app is not None and self._export_keys_on:
+            app.removeEventFilter(self._export_keys)
+            self._export_keys_on = False
         self._save_settings()
         self.preview_timer.stop()
         for t in (self.preview_task, self.task):

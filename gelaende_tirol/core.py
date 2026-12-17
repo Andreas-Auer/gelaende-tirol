@@ -20,10 +20,10 @@ WCS_URL = ("https://gis.tirol.gv.at/arcgis/services/Service_Public/"
 # Coverage-IDs laut GetCapabilities des Dienstes "terrain"
 # fine = 50 cm, coarse = 5 m (nur M28)
 ZONES = {
-    "M28": {"epsg": 31254, "label": "M28 – Nordtirol West (EPSG:31254)",
+    "M28": {"epsg": 31254, "label": "M28 – Tirol West (EPSG:31254)",
             "fine": {"dgm": "7", "dom": "8"},
             "coarse": {"dgm": "1", "dom": "2"}},
-    "M31": {"epsg": 31255, "label": "M31 – Osttirol / Ost (EPSG:31255)",
+    "M31": {"epsg": 31255, "label": "M31 – Tirol Ost (EPSG:31255)",
             "fine": {"dgm": "9", "dom": "10"},
             "coarse": None},
 }
